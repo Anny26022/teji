@@ -290,7 +290,7 @@ mod tests {
             24,
         )
         .join("\n");
-        assert!(text.contains("Unnamed group (3)"), "{text}");
+        assert!(text.contains("No group (3)"), "{text}");
         assert!(
             !text.contains("Default"),
             "an empty group is left out: {text}"

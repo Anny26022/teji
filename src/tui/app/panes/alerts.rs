@@ -150,11 +150,7 @@ impl App {
             KeyCode::Esc => self.alert_history = None,
 
             KeyCode::Char('R') => {
-                data::spawn_refresh_alerts(
-                    self.client.clone(),
-                    self.events_tx.clone(),
-                    self.alert_fetch_requests.clone(),
-                );
+                self.refresh_alerts();
                 self.toast(ToastLevel::Info, "refreshing…");
             }
             KeyCode::Char('a') => self.open_new_alert_search(),

@@ -751,12 +751,23 @@ pub enum WatchlistCommands {
         #[command(flatten)]
         confirm: ConfirmArgs,
     },
-    /// Add an instrument to a watchlist's first group.
+    /// Add an instrument to a watchlist.
     Add {
         /// Watchlist name or ID.
         watchlist: String,
         /// Instrument as EXCHANGE:SYMBOL, for example NSE:INFY.
         instrument: String,
+        #[command(flatten)]
+        confirm: ConfirmArgs,
+    },
+    /// Put an instrument of a watchlist in a group. The group is made if it is new.
+    Group {
+        /// Watchlist name or ID.
+        watchlist: String,
+        /// Instrument as EXCHANGE:SYMBOL, for example NSE:INFY.
+        instrument: String,
+        /// Name of the group. Without one, the instrument leaves its group.
+        name: Option<String>,
         #[command(flatten)]
         confirm: ConfirmArgs,
     },

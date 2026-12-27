@@ -3,7 +3,7 @@ use crate::app::output::Output;
 use crate::app::render::{Col, Doc, Table};
 use crate::app::runtime::Runtime;
 use crate::cli::{ConfirmArgs, WatchlistCommands};
-use crate::watchlists::{Catalog, Detail, Item, Mutation, Summary, is_listed_as};
+use crate::watchlists::{Catalog, Detail, Item, ItemId, Mutation, Summary, WatchId, is_listed_as};
 use anyhow::{Context, Error, Result, bail};
 use serde_json::Value;
 use teji_client::Request;
@@ -47,7 +47,37 @@ pub async fn handle(rt: &Runtime, command: WatchlistCommands) -> Result<Output> 
             watchlist,
             instrument,
             confirm,
-        } => remove(rt, &watchlist, &instrument, &confirm).await,
+        } => {
+            change_row(
+                rt,
+                &watchlist,
+                &instrument,
+                &confirm,
+                |watch, item, label| Mutation::Remove { watch, item, label },
+            )
+            .await
+        }
+        WatchlistCommands::Group {
+            watchlist,
+            instrument,
+            name,
+            confirm,
+        } => {
+            let name = name.as_deref().unwrap_or_default().trim().to_owned();
+            change_row(
+                rt,
+                &watchlist,
+                &instrument,
+                &confirm,
+                |watch, item, label| Mutation::Group {
+                    watch,
+                    item,
+                    name,
+                    label,
+                },
+            )
+            .await
+        }
     }
 }
 
@@ -118,13 +148,14 @@ async fn add(
     send(rt, confirm, &mutation, "add the instrument", done).await
 }
 
-/// Reads only the watchlist, so it also removes a contract that has expired
+/// Reads only the watchlist, so it also works for a contract that has expired
 /// and left the instrument master.
-async fn remove(
+async fn change_row(
     rt: &Runtime,
     watchlist: &str,
     instrument: &str,
     confirm: &ConfirmArgs,
+    change: impl FnOnce(WatchId, ItemId, String) -> Mutation,
 ) -> Result<Output> {
     let (exchange, symbol) = split_instrument(instrument)?;
     let (summary, detail) = editable(rt, watchlist).await?;
@@ -133,13 +164,15 @@ async fn remove(
         .find(|item| item.is(exchange, symbol))
         .with_context(|| format!("{instrument} is not on {}", summary.title()))?;
     let label = label(item);
-    let done = format!("{label} removed from {}", summary.title());
-    let mutation = Mutation::Remove {
-        watch: summary.id.clone(),
-        item: item.id.clone(),
-        label,
+    let mutation = change(summary.id.clone(), item.id.clone(), label.clone());
+    let (action, done) = match &mutation {
+        Mutation::Group { .. } => ("group the instrument", mutation.done()),
+        _ => (
+            "remove the instrument",
+            format!("{label} removed from {}", summary.title()),
+        ),
     };
-    send(rt, confirm, &mutation, "remove the instrument", done).await
+    send(rt, confirm, &mutation, action, done).await
 }
 
 async fn send(

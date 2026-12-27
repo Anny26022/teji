@@ -696,7 +696,7 @@ impl<'s> Watch<'s, '_> {
         }
         let group = groups.iter().find(|group| group.id == *id)?;
         Some(if group.name.is_empty() {
-            "Unnamed group"
+            "No group"
         } else {
             &group.name
         })

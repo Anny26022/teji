@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use teji_client::dhan::LocalStore;
 use teji_client::{Body, Request};
 
-/// The one group in each list. Kite allows more, but only its website makes them.
-const GROUP: &str = "GROUP:default";
+/// Starts the ID of a group. Its name follows, and rows in no group have an empty one.
+const GROUP: &str = "GROUP:";
 
 #[derive(Debug, Serialize, Deserialize)]
 struct Saved {
@@ -32,6 +32,9 @@ struct Item {
     id: String,
     exchange: String,
     tradingsymbol: String,
+    /// The name of its group. A group is there while a row names it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    group: String,
 }
 
 impl Default for Saved {
@@ -52,6 +55,7 @@ impl Default for Saved {
                 id: saved.new_id(),
                 exchange: exchange.into(),
                 tradingsymbol: symbol.into(),
+                group: String::new(),
             })
             .into();
         saved.lists.push(List {
@@ -168,6 +172,7 @@ impl Saved {
                     id: self.new_id(),
                     exchange: field("exchange")?,
                     tradingsymbol: field("tradingsymbol")?,
+                    group: field("group")?.trim_start_matches(GROUP).into(),
                 };
                 self.list(id)?.items.push(item);
             }
@@ -180,6 +185,18 @@ impl Saved {
                 self.list(id)?
                     .items
                     .sort_by_key(|item| weights.get(item.id.as_str()).copied().unwrap_or(i64::MAX));
+            }
+            ("PUT", [id, "items", item]) => {
+                let name = field("group")?;
+                let items = &mut self.list(id)?.items;
+                // `banks` joins a group that is already called `Banks`.
+                let known = items
+                    .iter()
+                    .find(|kept| kept.group.eq_ignore_ascii_case(&name));
+                let name = known.map_or(name, |kept| kept.group.clone());
+                let item = items.iter_mut().find(|kept| kept.id == *item);
+                item.ok_or("that instrument is no longer on the list")?
+                    .group = name;
             }
             ("DELETE", [id, "items", item]) => {
                 self.list(id)?.items.retain(|kept| kept.id != *item);
@@ -195,31 +212,34 @@ impl List {
     /// longer in Dhan's list: it stays as a row without a token or a price,
     /// because Dhan can give its old number to another instrument.
     fn rows(&self, store: Option<&InstrumentStore>) -> Value {
-        let items: Vec<Value> = self
-            .items
-            .iter()
-            .zip(1_u32..)
-            .map(|(item, at)| {
-                let listed = store.and_then(|store| {
-                    store
-                        .by_exact_symbol(&item.tradingsymbol)
-                        .into_iter()
-                        .find(|listed| listed.exchange == item.exchange)
-                });
-                json!({
-                    "id": item.id,
-                    "weight": 1.0 + f64::from(at) * super::WEIGHT_STEP,
-                    "exchange": item.exchange,
-                    "tradingsymbol": item.tradingsymbol,
-                    "segment": listed.map(|listed| &listed.segment),
-                    "instrument_token": listed.map(|listed| listed.instrument_token),
-                })
-            })
-            .collect();
+        // Rows without a group come first, so that a new row has a place to go.
+        let mut groups: Vec<(&str, Vec<Value>)> = vec![("", Vec::new())];
+        for (item, at) in self.items.iter().zip(1_u32..) {
+            let listed = store.and_then(|store| {
+                store
+                    .by_exact_symbol(&item.tradingsymbol)
+                    .into_iter()
+                    .find(|listed| listed.exchange == item.exchange)
+            });
+            let row = json!({
+                "id": item.id,
+                "weight": 1.0 + f64::from(at) * super::WEIGHT_STEP,
+                "exchange": item.exchange,
+                "tradingsymbol": item.tradingsymbol,
+                "segment": listed.map(|listed| &listed.segment),
+                "instrument_token": listed.map(|listed| listed.instrument_token),
+            });
+            match groups.iter_mut().find(|(name, _)| *name == item.group) {
+                Some((_, rows)) => rows.push(row),
+                None => groups.push((&item.group, vec![row])),
+            }
+        }
         json!({
             "name": self.name,
             "is_static": false,
-            "groups": [{ "id": GROUP, "name": "", "weight": 1, "items": items }],
+            "groups": groups.into_iter().map(|(name, items)| json!({
+                "id": format!("{GROUP}{name}"), "name": name, "weight": 1, "items": items,
+            })).collect::<Vec<_>>(),
         })
     }
 }
@@ -339,6 +359,66 @@ mod tests {
             symbols(&folder.detail(&first.id)),
             ["NIFTY BANK", "INFY", "SENSEX"]
         );
+    }
+
+    #[test]
+    fn rows_are_put_in_groups_and_taken_out() {
+        let folder = Folder::new("groups");
+        let first = folder.catalog().summaries().next().unwrap().id.clone();
+        let ids: Vec<_> = folder
+            .detail(&first)
+            .items()
+            .map(|item| item.id.clone())
+            .collect();
+        let group = |row: usize, name: &str| Mutation::Group {
+            watch: first.clone(),
+            item: ids[row].clone(),
+            name: name.into(),
+            label: String::new(),
+        };
+        let shown = || -> Vec<(String, usize)> {
+            let groups = folder.detail(&first).groups.into_iter();
+            groups
+                .map(|group| (group.name, group.items.len()))
+                .collect()
+        };
+        folder.apply(&group(1, "Banks")).unwrap();
+        folder.apply(&group(0, "banks")).unwrap();
+        assert_eq!(shown(), [(String::new(), 1), ("Banks".into(), 2)]);
+
+        // A new row joins the group of the row it is added at.
+        let detail = folder.detail(&first);
+        let add = detail
+            .add(&first, Some(2), "NSE", "INFY", String::new())
+            .unwrap();
+        folder.apply(&add).unwrap();
+        assert_eq!(shown(), [(String::new(), 1), ("Banks".into(), 3)]);
+        // One that names no row joins none, even when every row has a group.
+        folder.apply(&group(2, "Broad")).unwrap();
+        let detail = folder.detail(&first);
+        let add = detail
+            .add(&first, None, "BSE", "INFY", String::new())
+            .unwrap();
+        folder.apply(&add).unwrap();
+        assert_eq!(
+            shown(),
+            [(String::new(), 1), ("Banks".into(), 3), ("Broad".into(), 1)]
+        );
+
+        // Moving a row keeps each row in its group.
+        let mut moved = folder.detail(&first);
+        moved.move_row(1, 1).unwrap();
+        let form = moved.reorder_form();
+        let watch = first.clone();
+        folder.apply(&Mutation::Reorder { watch, form }).unwrap();
+        let detail = folder.detail(&first);
+        assert_eq!(
+            symbols(&detail),
+            ["INFY", "NIFTY BANK", "NIFTY 50", "INFY", "SENSEX"]
+        );
+
+        folder.apply(&group(2, "")).unwrap();
+        assert_eq!(shown(), [(String::new(), 2), ("Banks".into(), 3)]);
     }
 
     #[test]

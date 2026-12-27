@@ -385,6 +385,10 @@ fn pane_bindings(pane: PaneId) -> Vec<HelpSection> {
                     b("/", "add an instrument to this list"),
                     b("d", "remove the selected row"),
                     b("w", "create or switch a watchlist on your account"),
+                    b(
+                        ":wl group NAME",
+                        "put the row in a group, or in none without a name",
+                    ),
                     b("[ / ]", "previous / next watchlist"),
                     b("J / K", "move the selected row down / up, within its group"),
                     b("r", "reload the watchlists from your account"),

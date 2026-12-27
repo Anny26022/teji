@@ -1045,6 +1045,25 @@ mod marketwatch_tests {
     }
 
     #[tokio::test]
+    async fn grouping_moves_the_selected_row() {
+        let server = MockServer::start();
+        let (mut app, mut events_rx) = loaded(&server);
+        let row = app.selected_watch_row().unwrap().clone();
+        let group = server.mock(|when, then| {
+            when.method(PUT)
+                .path(format!("/api/marketwatch/W1/items/{}", row.id))
+                .body("group=Private+banks");
+            then.status(200)
+                .body(json!({"status": "success", "data": {}}).to_string());
+        });
+        app.exec_watchlist(WatchlistCmd::Group("Private banks".to_string()));
+        settle(&mut app, &mut events_rx).await;
+        group.assert();
+        let done = format!("{} is in Private banks", row.label());
+        assert!(toasts(&app).contains(&done), "{:?}", toasts(&app));
+    }
+
+    #[tokio::test]
     async fn deleting_a_watchlist_is_confirmed_first_and_may_empty_the_account() {
         let server = MockServer::start();
         let delete = server.mock(|when, then| {

@@ -167,20 +167,22 @@ impl App {
                     self.modals.push(Modal::Company(company));
                 }
             }
-            Some(Modal::Funds) => {
-                if key.code == KeyCode::Char('H') {
-                    self.toggle_privacy();
-                }
-                if !matches!(key.code, KeyCode::Esc | KeyCode::Char('q' | 'F')) {
-                    self.modals.push(Modal::Funds);
-                }
-            }
+            Some(Modal::Funds) => self.key_funds(key),
             None if matches!(key.code, KeyCode::Char(_))
                 && key
                     .modifiers
                     .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => {}
             None => self.key_view(key),
         }
+    }
+
+    fn key_funds(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q' | 'F') => return,
+            KeyCode::Char('H') => self.toggle_privacy(),
+            _ => {}
+        }
+        self.modals.push(Modal::Funds);
     }
 
     fn handle_movers_key(&mut self, key: KeyEvent) -> bool {
@@ -282,11 +284,7 @@ impl App {
             KeyCode::Char('G') => self.set_selection(usize::MAX),
 
             KeyCode::Char('A') => {
-                data::spawn_refresh_alerts(
-                    self.client.clone(),
-                    self.events_tx.clone(),
-                    self.alert_fetch_requests.clone(),
-                );
+                self.refresh_alerts();
                 self.show_pane(PaneId::OrdersAlerts);
             }
 

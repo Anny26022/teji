@@ -58,13 +58,14 @@ Run `teji`. The top line shows whether live prices are connected, whether the ma
 | `z` | Fill the window with this pane, or go back |
 | `Ctrl-K`, `:` | Action menu, or type a command |
 | `n`, `F`, `T` | Notes, funds, themes |
+| `H` | Hide or show your account figures, for when you share the screen |
 | `r` | Refresh |
 | `Ctrl-L` | Everything teji has told you |
 | `Esc`, `q` | Close the top window, or quit |
 
 | Where | Keys |
 |---|---|
-| Watchlist | `/` add · `d` remove · `J` `K` reorder · `[` `]` change list · `w` manage lists · `b` buy · `s` sell · `g` forever order · `a` alert · `D` company |
+| Watchlist | `/` add · `d` remove · `J` `K` reorder · `[` `]` change list · `w` manage lists · `:wl group NAME` put the row in a group · `b` buy · `s` sell · `g` forever order · `a` alert · `D` company |
 | Chart | `i` interval · `I` indicator · `h` `l` candles · `v` volume · `/` any instrument |
 | Depth | `d` 20 levels · `Enter` or `z` zoom |
 | Option chain | `[` `]` expiry · `h` `l` calls or puts · `u` next index · `/` a share · `i` IV and Greeks, or open interest · `o` lots or quantity · `c` chart of the option |
