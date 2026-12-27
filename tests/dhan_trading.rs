@@ -191,8 +191,12 @@ fn doctor_says_when_a_newer_teji_is_out() {
 #[test]
 fn a_dry_run_shows_every_value_of_a_repeated_field() {
     let setup = Setup::new("repeated");
-    let (_, text) = setup.run("--json request post /x --form tag=one --form tag=two");
-    assert!(text.contains("one") && text.contains("two"), "{text}");
+    for json in ["--json ", ""] {
+        let (_, text) = setup.run(&format!(
+            "{json}request post /x --form tag=one --form tag=two"
+        ));
+        assert!(text.contains("one") && text.contains("two"), "{text}");
+    }
 }
 
 #[test]

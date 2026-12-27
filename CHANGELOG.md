@@ -9,6 +9,9 @@
 - **Alerts that place orders:** the Down arrow stops the price and the trigger at zero.
 - **JSON files:** a file saved by Windows PowerShell is read. It used to be called invalid.
 - **Scripts:** `teji market cache path` and `info` fail with an error, in JSON with `--json`, when there is no folder for the cache. They used to print plain text and report success.
+- **Dry runs:** `teji request` shows a repeated form field without `--json` too. The plain preview left out every field.
+- **Signing in:** when Dhan refuses a sign-in, the hint says what to check. It used to name the command that had just failed.
+- **Installer:** on macOS and Linux it no longer writes through a link left in the install folder.
 
 ## 0.1.2
 

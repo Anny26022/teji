@@ -33,7 +33,8 @@ version=${version#v}
 case "$version" in [0-9]*) ;; *) fail "there is no release yet." ;; esac
 
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+staged=
+trap 'rm -rf "$tmp" ${staged:+"$staged"}' EXIT
 trap 'exit 1' HUP INT TERM
 
 file=teji-$version-$arch-$os.tar.gz
@@ -48,9 +49,11 @@ dir=${TEJI_INSTALL_DIR:-$HOME/.local/bin}
 mkdir -p "$dir"
 tar -xzf "$tmp/$file" -C "$tmp"
 # Copy next to the old one, then swap, so a running teji is never half written.
-cp "$tmp/teji" "$dir/.teji-new"
-chmod 755 "$dir/.teji-new"
-mv -f "$dir/.teji-new" "$dir/teji"
+# mktemp makes a file of its own, so nothing already there is written to.
+staged=$(mktemp "$dir/.teji-new.XXXXXX")
+cp "$tmp/teji" "$staged"
+chmod 755 "$staged"
+mv -f "$staged" "$dir/teji"
 
 echo "Installed teji $version to $dir/teji"
 case ":$PATH:" in
