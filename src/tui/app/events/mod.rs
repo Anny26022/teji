@@ -1,0 +1,609 @@
+mod results;
+mod websocket;
+
+use super::charts::now_epoch;
+use super::notifications::ToastSource;
+use super::{App, Book, Modal, OrderIpState, ToastLevel};
+use crate::local_alerts::is_local;
+use crate::tui::candles::SeriesKey;
+use crate::tui::data::{self, DataEvent, OrderReply};
+use crate::tui::event::AppEvent;
+use crate::tui::workspace::PaneId;
+use crossterm::event::{MouseEvent, MouseEventKind};
+
+impl App {
+    pub fn on_event(&mut self, event: AppEvent) {
+        self.toast_source = match &event {
+            AppEvent::Data(event) if event.is_write_result() => {
+                self.writes_in_flight = self.writes_in_flight.saturating_sub(1);
+                ToastSource::WriteResult
+            }
+            AppEvent::Data(_)
+            | AppEvent::DhanOrder(_)
+            | AppEvent::Ws(_)
+            | AppEvent::Timer
+            | AppEvent::Session(_) => ToastSource::Background,
+            _ => ToastSource::Input,
+        };
+        if matches!(
+            event,
+            AppEvent::Key(_)
+                | AppEvent::Paste(_)
+                | AppEvent::Mouse(MouseEvent {
+                    kind: MouseEventKind::Down(_),
+                    ..
+                })
+        ) {
+            self.release_seen_failure();
+        }
+        match event {
+            AppEvent::Key(key) => self.on_key(key),
+            AppEvent::Paste(text) => self.on_paste(&text),
+            AppEvent::Shutdown => self.should_quit = true,
+            AppEvent::Mouse(mouse) => self.on_mouse(mouse),
+            AppEvent::Timer => {
+                self.sample_prices(now_epoch());
+                self.tick_candles();
+                self.pump_watch_read();
+                self.recenter_chain();
+                self.refresh_greeks();
+                self.follow_deep_depth();
+                self.ensure_circuits();
+                self.refresh_due_statement();
+                self.refresh_after_postback();
+                if self.instrument_reload.start_if_due(now_epoch()) {
+                    data::spawn_load_instruments(self.events_tx.clone());
+                }
+            }
+
+            AppEvent::DeepDepth(event) => {
+                if let Some(reason) = self.deep_depth.apply(event) {
+                    self.toast(ToastLevel::Error, format!("No 20-level depth: {reason}"));
+                }
+            }
+            AppEvent::Resize => {
+                self.clear_chart_hovers();
+                self.hit.borrow_mut().invalidate();
+                self.drag_split = None;
+            }
+            AppEvent::Ws(event) => self.on_ws(event),
+            AppEvent::DhanOrder(update) => self.on_dhan_order(&update),
+            AppEvent::Data(event) => self.on_data(event),
+            AppEvent::Session(change) => self.session_change = Some(change),
+        }
+        self.toast_source = ToastSource::Input;
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive event dispatch keeps each variant and its effects together"
+    )]
+    pub(in crate::tui::app) fn on_data(&mut self, event: DataEvent) {
+        match event {
+            DataEvent::NewerRelease(version) => self.newer_release = Some(version),
+            DataEvent::Circuits { tokens, result } => self.on_circuits(&tokens, result),
+            DataEvent::PolledPrices { asked_at, prices } => {
+                self.take_polled_prices(asked_at, &prices);
+            }
+            DataEvent::Refreshed { asked_at, book } => {
+                let kind = std::mem::discriminant(&*book);
+                let shown = self.books_asked_at.get(&kind);
+                if shown.is_some_and(|shown| asked_at < *shown) {
+                    return;
+                }
+                // An answer to an earlier request can still come after a failure.
+                if !book.is_failed_book() {
+                    self.books_asked_at.insert(kind, asked_at);
+                    match *book {
+                        DataEvent::Orders(_) => self.order_writes.refreshed(|_| true),
+                        DataEvent::Gtts(_) => self.gtt_writes.refreshed(|_| true),
+                        _ => {}
+                    }
+                }
+                self.on_data(*book);
+            }
+            DataEvent::Positions(Ok(positions)) => {
+                self.positions = Some(positions);
+                self.fill_day_change();
+                self.regroup_positions();
+                self.reconcile_chart_target();
+                self.sync_subscriptions();
+            }
+            DataEvent::Marketwatch(event) => self.on_marketwatch(event),
+            DataEvent::Statement(event) => {
+                if let Some(error) = self.statement.apply(event) {
+                    self.handle_data_error(error);
+                }
+                self.reconcile_statement();
+            }
+            DataEvent::Holdings(Ok(holdings)) => {
+                self.holdings = Some(holdings);
+                self.holdings_error = None;
+                self.fill_day_change();
+                self.holdings_gen += 1;
+                self.reconcile_book(Book::Holdings);
+                self.reconcile_chart_target();
+                self.sync_subscriptions();
+            }
+
+            DataEvent::Orders(Ok(orders)) => {
+                self.reconcile_marked_orders(&orders);
+                self.orders = Some(orders);
+                self.orders_gen += 1;
+                self.refresh_modify_review();
+                self.reconcile_book(Book::Orders);
+                self.reconcile_chart_target();
+                self.sync_subscriptions();
+            }
+            DataEvent::Margins(Ok(funds)) => {
+                self.margin_available = Some(data::funds_margin_available(&funds));
+                self.funds = Some(*funds);
+            }
+            DataEvent::Gtts(Ok(gtts)) => {
+                self.books
+                    .gtt_marks
+                    .retain(|id| gtts.iter().any(|gtt| gtt.id == *id));
+                self.gtts = Some(gtts);
+                self.gtts_gen += 1;
+                self.reconcile_book(Book::Gtt);
+                self.link_gtts();
+            }
+
+            DataEvent::Alerts {
+                sequence,
+                result: Ok(alerts),
+            } => {
+                if sequence <= self.alerts_applied {
+                    return;
+                }
+                self.alerts_applied = sequence;
+                self.alert_writes.refreshed(|_| true);
+
+                let triggered = self.triggers_since_last_fetch(&alerts);
+                self.books
+                    .alert_marks
+                    .retain(|uuid| alerts.iter().any(|alert| alert.uuid == *uuid));
+                self.set_alerts(alerts);
+                self.reconcile_book(Book::Alerts);
+                for message in triggered {
+                    self.toast(ToastLevel::Success, message);
+
+                    eprint!("\x07");
+                }
+
+                if let Some(state) = self.alert_history.as_ref()
+                    && !self
+                        .alert_list()
+                        .iter()
+                        .any(|alert| alert.uuid == state.uuid)
+                {
+                    self.alert_history = None;
+                }
+            }
+            DataEvent::LocalAlerts {
+                sequence,
+                local: mut alerts,
+                error,
+            } => {
+                if sequence > self.alerts_applied {
+                    let theirs = self.alert_list().iter();
+                    let theirs = theirs.filter(|alert| !is_local(&alert.uuid));
+                    alerts.extend(theirs.cloned());
+                    let mut writes = self.alert_writes.clone();
+                    self.on_data(DataEvent::Alerts {
+                        sequence,
+                        result: Ok(alerts),
+                    });
+                    // Those at Dhan are still from before the user's change.
+                    writes.refreshed(|uuid| is_local(uuid));
+                    self.alert_writes = writes;
+                    self.handle_data_error(error);
+                }
+            }
+            DataEvent::AlertHistory {
+                uuid,
+                request,
+                result,
+            } => self.on_alert_history(&uuid, request, result),
+
+            DataEvent::Greeks(event) => self.greeks.apply(event),
+            DataEvent::Company(event) => {
+                for modal in &mut self.modals {
+                    if let Modal::Company(company) = modal
+                        && company.name == event.name
+                    {
+                        company.facts = Some(event.result.clone());
+                    }
+                }
+            }
+            DataEvent::ScreenerPresets(result) => self.on_screener_presets(result),
+            DataEvent::Movers(result) => self.on_movers(result),
+            DataEvent::AlertStatusSet {
+                uuid,
+                status,
+                confirmed,
+                result,
+            } => {
+                if confirmed {
+                    self.pending_action = false;
+                }
+                self.alert_writes.shown(&uuid);
+                if result.is_ok() {
+                    let mut alerts = self.alert_list().to_vec();
+                    if let Some(alert) = alerts.iter_mut().find(|alert| alert.uuid == uuid) {
+                        alert.status = status;
+                    }
+                    self.set_alerts(alerts);
+                    self.reconcile_book(Book::Alerts);
+                }
+                self.on_alert_result(
+                    if status == teji_client::AlertStatus::Enabled {
+                        "enabled"
+                    } else {
+                        "disabled"
+                    },
+                    None,
+                    result,
+                );
+            }
+            DataEvent::AlertCreated { request, result } => {
+                self.on_alert_result("created", Some(request), result);
+            }
+            DataEvent::AlertModified {
+                uuid,
+                request,
+                result,
+            } => {
+                self.alert_writes.answered(|row| *row == uuid);
+                self.on_alert_result("updated", request, result);
+            }
+
+            DataEvent::AlertDeleted(result) => {
+                self.pending_action = false;
+                self.on_alert_result("deleted", None, result);
+            }
+            DataEvent::AlertsDeleted(result) => {
+                self.pending_action = false;
+                self.on_alerts_deleted(result);
+            }
+            DataEvent::GttsDeleted(result) => {
+                self.pending_action = false;
+                let level = if result.failures.is_empty() {
+                    ToastLevel::Success
+                } else {
+                    ToastLevel::Error
+                };
+                self.toast(level, result.summary("GTT", "GTTs", "deleted"));
+                data::spawn_refresh_gtts(self.client.clone(), self.events_tx.clone());
+            }
+            DataEvent::MarginPreview { seq, result } => {
+                if let Some(Modal::Confirm(state)) = self.modals.last_mut()
+                    && state.preview_seq == Some(seq)
+                {
+                    state.margin = Some(result);
+                }
+            }
+
+            DataEvent::OrderHistory { request, result } => {
+                if let Some(Modal::OrderDetail(state)) = self.modals.last_mut()
+                    && state.request == request
+                {
+                    state.history = Some(result);
+                }
+            }
+            DataEvent::GttDeleted(result) => {
+                self.pending_action = false;
+                match result {
+                    Ok(trigger_id) => {
+                        self.toast(ToastLevel::Success, format!("GTT deleted: {trigger_id}"));
+                        data::spawn_refresh_gtts(self.client.clone(), self.events_tx.clone());
+                    }
+                    Err(err) => {
+                        self.toast(
+                            ToastLevel::Error,
+                            format!("GTT deletion request failed: {err}"),
+                        );
+                        data::spawn_refresh_gtts(self.client.clone(), self.events_tx.clone());
+                    }
+                }
+            }
+            DataEvent::Instruments(Ok(store)) => {
+                self.instruments_error = None;
+                self.instrument_reload.finished(true, now_epoch());
+
+                self.watch.enrich(&store);
+                self.refresh_search_results(Some(&store));
+                self.toast(
+                    ToastLevel::Info,
+                    format!("instrument master loaded ({} instruments)", store.len()),
+                );
+                self.instruments = Some(store);
+                self.watch_alerts();
+                self.regroup_positions();
+                self.link_gtts();
+                self.rebuild_chain(PaneId::DerivativesChain);
+
+                if matches!(self.modals.last(), Some(Modal::Palette(_)))
+                    && let Some(Modal::Palette(mut state)) = self.modals.pop()
+                {
+                    let identity = state.selected_identity();
+                    self.rebuild_palette(&mut state, identity);
+                    self.modals.push(Modal::Palette(state));
+                }
+            }
+            DataEvent::Instruments(Err(err)) => {
+                self.instruments_error = Some(err.clone());
+                self.instrument_reload.finished(false, now_epoch());
+                self.handle_data_error(err);
+            }
+            DataEvent::Alerts {
+                sequence,
+                result: Err(err),
+            } => {
+                if sequence > self.alerts_applied {
+                    self.handle_data_error(err);
+                }
+            }
+            DataEvent::Holdings(Err(err)) => {
+                self.holdings_error = Some(err.clone());
+                self.handle_data_error(err);
+            }
+            DataEvent::OrderIp(problem) => {
+                self.order_ip = problem.map_or(OrderIpState::Allowed, OrderIpState::Refused);
+            }
+            DataEvent::Positions(Err(err))
+            | DataEvent::Orders(Err(err))
+            | DataEvent::Margins(Err(err))
+            | DataEvent::Gtts(Err(err)) => self.handle_data_error(err),
+            DataEvent::Candles {
+                token,
+                interval,
+                result,
+            } => {
+                let key = SeriesKey::new(token, interval);
+                self.candle_requests.finish(key, result.is_ok());
+                match result {
+                    Ok(candles) => self.store_candles(key, candles),
+                    Err(err) => self.handle_data_error(err),
+                }
+
+                self.pump_candles();
+            }
+            DataEvent::OrderPlaced(result) => self.on_order_result("placed", result),
+            DataEvent::OrderModified(result) => {
+                self.order_writes.answered(|_| true);
+                self.outdate_book(&DataEvent::Orders(Ok(Vec::new())));
+                self.on_order_result(
+                    "modified",
+                    result.map(|order_id| OrderReply {
+                        order_id,
+                        slice_problems: None,
+                    }),
+                );
+            }
+            DataEvent::PositionConverted(result) => self.on_position_conversion(result),
+            DataEvent::OrdersCancelled(result) => self.on_orders_cancelled(&result),
+            DataEvent::GttPlaced(result) => self.on_gtt_result("placed", result),
+            DataEvent::GttModified(result) => {
+                self.gtt_writes.answered(|_| true);
+                self.outdate_book(&DataEvent::Gtts(Ok(Vec::new())));
+                self.on_gtt_result("modified", result);
+            }
+        }
+    }
+
+    /// Ignores answers to requests from before now, which can lack a change just made.
+    fn outdate_book(&mut self, book: &DataEvent) {
+        self.books_asked_at
+            .insert(std::mem::discriminant(book), std::time::Instant::now());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_support::{char_key_code, holding, master_inst, sample_order, test_app};
+    use super::super::{InstrumentReload, KeyCode, Modal};
+    use crate::tui::data::DataEvent;
+    use crate::tui::event::AppEvent;
+    use crate::tui::instruments::InstrumentStore;
+    use crate::tui::workspace::PaneId;
+    use std::sync::Arc;
+
+    use teji_client::ticker::TickerEvent;
+
+    #[test]
+    fn a_trend_takes_only_this_connections_prices_in_market_hours() {
+        use super::super::test_support::ltp_tick;
+        const WEDNESDAY_0930: u64 = 1_791_345_600;
+        const EVENING: u64 = WEDNESDAY_0930 + 9 * 3600;
+        let mut app = test_app();
+        app.instruments = Some(Arc::new(InstrumentStore::new(vec![master_inst(
+            "NSE", "NSE", "INFY", 408_065,
+        )])));
+        let newest = |app: &super::super::App| {
+            app.price_trails
+                .get(408_065)
+                .map(|trail| trail[9])
+                .filter(|price| !price.is_nan())
+        };
+        let price = |ltp| AppEvent::Ws(TickerEvent::Ticks(vec![ltp_tick(408_065, ltp)]));
+
+        app.on_event(price(1520.5));
+        app.sample_prices(WEDNESDAY_0930);
+        assert_eq!(newest(&app), None, "the ticker is not connected");
+
+        app.on_event(AppEvent::Ws(TickerEvent::Connected));
+        app.sample_prices(WEDNESDAY_0930 + 30);
+        assert_eq!(newest(&app), None, "the price is from before the reconnect");
+
+        app.on_event(price(1521.0));
+        app.sample_prices(WEDNESDAY_0930 + 60);
+        assert_eq!(newest(&app), Some(1521.0));
+
+        app.sample_prices(EVENING);
+        assert_eq!(newest(&app), None, "NSE is closed");
+    }
+
+    #[test]
+    fn a_holdings_load_error_stays_until_holdings_load() {
+        let mut app = test_app();
+        let error = "Dhan API error NetworkException (HTTP 429): Too many requests";
+        app.on_event(AppEvent::Data(DataEvent::Holdings(Err(error.to_string()))));
+        assert_eq!(app.holdings_error.as_deref(), Some(error));
+        assert!(app.holdings.is_none());
+        app.on_event(AppEvent::Data(DataEvent::Holdings(Ok(vec![holding(
+            "INFY", 408_065, 100.0, 110.0, 100.0, 5,
+        )]))));
+        assert!(app.holdings_error.is_none());
+        assert_eq!(app.holdings.as_ref().map(Vec::len), Some(1));
+    }
+
+    #[tokio::test]
+    async fn a_new_publication_always_dispatches_an_instrument_reload() {
+        if std::env::var_os("TEJI_TEST_ISOLATED_RELOAD").is_none() {
+            let directory =
+                std::env::temp_dir().join(format!("teji-reload-test-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir(&directory).unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .env_clear()
+                .env("TEJI_TEST_ISOLATED_RELOAD", "1")
+                // Nothing listens there, so the download fails at once.
+                .env("HTTPS_PROXY", "http://127.0.0.1:1")
+                .env("HOME", &directory)
+                .env("USERPROFILE", &directory)
+                .env("LOCALAPPDATA", &directory)
+                .env("APPDATA", &directory)
+                .env("XDG_CACHE_HOME", &directory)
+                .env("XDG_CONFIG_HOME", &directory)
+                .env("XDG_DATA_HOME", &directory)
+                .env("XDG_STATE_HOME", &directory)
+                .env("CARGO_HOME", directory.join("cargo"))
+                .env("RUSTUP_HOME", directory.join("rustup"))
+                .env("MISE_DATA_DIR", directory.join("mise"))
+                .args([
+                    "--exact",
+                    "tui::app::events::tests::a_new_publication_always_dispatches_an_instrument_reload",
+                    "--nocapture",
+                ])
+                .output()
+                .unwrap();
+            std::fs::remove_dir_all(&directory).unwrap();
+            assert!(
+                output.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        let mut app = test_app();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        app.events_tx = tx;
+
+        app.instrument_reload = InstrumentReload::started(86_400);
+        app.instrument_reload.finished(true, 86_400);
+
+        app.on_event(AppEvent::Timer);
+        let event = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+            .await
+            .expect("the reload must produce a result")
+            .unwrap();
+        assert!(matches!(event, AppEvent::Data(DataEvent::Instruments(_))));
+        app.on_event(event);
+
+        app.on_event(AppEvent::Timer);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(20), rx.recv())
+                .await
+                .is_err(),
+            "the same publication must not dispatch another reload"
+        );
+
+        app.instrument_reload.finished(false, 0);
+        app.on_event(AppEvent::Timer);
+        let retry = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await;
+        assert!(
+            matches!(
+                retry,
+                Ok(Some(AppEvent::Data(DataEvent::Instruments(Err(_)))))
+            ),
+            "a failed load is retried: {retry:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_late_order_history_reply_does_not_fill_another_order() {
+        let mut app = test_app();
+        let mut first = sample_order("COMPLETE");
+        first.order_id = "FIRST".into();
+        let mut second = sample_order("COMPLETE");
+        second.order_id = "SECOND".into();
+        app.orders = Some(vec![first.clone(), second.clone()]);
+        app.show_pane(PaneId::OrdersBook);
+        let open = |app: &mut super::super::App, order_id: &str| {
+            let row = app
+                .orders_order_in(PaneId::OrdersBook)
+                .iter()
+                .position(|&i| app.orders.as_ref().unwrap()[i].order_id == order_id)
+                .expect("the order is listed");
+            app.set_selection(row);
+            app.on_key(char_key_code(KeyCode::Enter));
+            let Some(Modal::OrderDetail(state)) = app.modals.last() else {
+                panic!("Enter opens the order detail");
+            };
+            assert_eq!(state.order.order_id, order_id);
+            state.request.clone()
+        };
+
+        let first_request = open(&mut app, "FIRST");
+        app.on_key(char_key_code(KeyCode::Esc));
+        let second_request = open(&mut app, "SECOND");
+
+        app.on_data(DataEvent::OrderHistory {
+            request: first_request,
+            result: Ok(vec![first]),
+        });
+        let Some(Modal::OrderDetail(state)) = app.modals.last() else {
+            panic!("SECOND is still open");
+        };
+        assert!(state.history.is_none(), "FIRST's fills landed on SECOND");
+
+        app.on_data(DataEvent::OrderHistory {
+            request: second_request,
+            result: Ok(vec![second]),
+        });
+        let Some(Modal::OrderDetail(state)) = app.modals.last() else {
+            panic!("SECOND is still open");
+        };
+        assert!(matches!(&state.history, Some(Ok(rows)) if rows[0].order_id == "SECOND"));
+    }
+
+    #[test]
+    fn a_circuits_reply_clears_its_tokens_and_a_reconnect_ends_the_backoff() {
+        let mut app = test_app();
+        app.circuits_inflight.extend([408_065, 999, 1000]);
+        app.on_event(AppEvent::Data(DataEvent::Circuits {
+            tokens: vec![1000],
+            result: Err("quote request failed".into()),
+        }));
+        assert!(!app.circuits.contains_key(&1000), "a failure is not cached");
+        assert!(!app.circuits_inflight.contains(&1000));
+        assert_eq!(app.circuit_failures, 1);
+
+        app.on_event(AppEvent::Ws(TickerEvent::Connected));
+        assert_eq!(app.circuit_failures, 0);
+        assert_eq!(
+            app.circuits_inflight.len(),
+            2,
+            "a reconnect does not repeat a request that is still out"
+        );
+
+        app.on_event(AppEvent::Data(DataEvent::Circuits {
+            tokens: vec![408_065, 999],
+            result: Ok([(408_065, (100.0, 200.0))].into()),
+        }));
+        assert_eq!(app.circuits.get(&408_065), Some(&Some((100.0, 200.0))));
+        assert_eq!(app.circuits.get(&999), Some(&None), "not in the reply");
+        assert!(app.circuits_inflight.is_empty());
+    }
+}

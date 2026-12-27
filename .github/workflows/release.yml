@@ -1,0 +1,158 @@
+name: Release
+
+# A version tag builds and publishes. A pull request that touches these files only builds and tests.
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths: [.github/workflows/release.yml, scripts/install.sh, scripts/install.ps1, CHANGELOG.md]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { targets: x86_64-unknown-linux-musl, runner: ubuntu-24.04 }
+          - { targets: aarch64-unknown-linux-musl, runner: ubuntu-24.04-arm }
+          # One job for both, on an Intel Mac, because GitHub is often short of Apple silicon.
+          - { targets: aarch64-apple-darwin x86_64-apple-darwin, runner: macos-15-intel }
+          - { targets: x86_64-pc-windows-msvc, runner: windows-2025 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGETS: ${{ matrix.targets }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Check the tag against Cargo.toml and the changelog
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::The tag is $GITHUB_REF_NAME but Cargo.toml says $version"
+            exit 1
+          fi
+          grep -qxF "## $version" CHANGELOG.md || { echo "::error::CHANGELOG.md has no section for $version"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Install the C compiler for musl
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --yes musl-tools
+      - name: Build
+        env:
+          # Windows PCs without the Visual C++ runtime can then run it too.
+          RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
+        run: |
+          rustup toolchain install
+          for target in $TARGETS; do
+            rustup target add "$target"
+            cargo build --release --locked --target "$target"
+          done
+      - name: Package
+        run: |
+          files="$PWD/site/download/v$VERSION"
+          mkdir -p "$files"
+          for target in $TARGETS; do
+            name="teji-$VERSION-$target"
+            mkdir "$name"
+            cp LICENSE README.md "$name"
+            if [[ "$RUNNER_OS" == Windows ]]; then
+              cp "target/$target/release/teji.exe" "$name"
+              (cd "$name" && 7z a "$files/$name.zip" ./*)
+            else
+              cp "target/$target/release/teji" "$name"
+              (cd "$name" && tar -czf "$files/$name.tar.gz" ./*)
+            fi
+          done
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: ${{ matrix.runner }}
+          path: site/download/v${{ env.VERSION }}/teji-*
+          if-no-files-found: error
+      # Run the real installers against these files, served from this machine.
+      - name: Get ready to install
+        run: |
+          cd "site/download/v$VERSION"
+          # GitHub's Windows machines have no shasum.
+          if command -v sha256sum >/dev/null; then sha256sum teji-*; else shasum -a 256 teji-*; fi > checksums.txt
+          {
+            echo "TEJI_VERSION=$VERSION"
+            echo "TEJI_RELEASES=http://127.0.0.1:8000"
+            echo "TEJI_INSTALL_DIR=$RUNNER_TEMP/teji-bin"
+          } >> "$GITHUB_ENV"
+      - name: Install on Linux or macOS
+        if: runner.os != 'Windows'
+        run: |
+          python3 -m http.server 8000 --bind 127.0.0.1 --directory site & sleep 2
+          for target in $TARGETS; do
+            if [[ "$target" == aarch64-apple-darwin ]]; then
+              # An Intel Mac cannot run it. Apple silicon refuses a program without a valid signature.
+              lipo "target/$target/release/teji" -verify_arch arm64
+              codesign --verify --strict "target/$target/release/teji"
+              continue
+            fi
+            sh scripts/install.sh
+            "$TEJI_INSTALL_DIR/teji" --version | grep -F "$TEJI_VERSION"
+            cmp "$TEJI_INSTALL_DIR/teji" "target/$target/release/teji"
+          done
+          # A folder in the way must be refused, not filled.
+          mkdir -p "$RUNNER_TEMP/taken/teji"
+          if TEJI_INSTALL_DIR="$RUNNER_TEMP/taken" sh scripts/install.sh; then exit 1; fi
+          # A file that does not match its checksum must be refused.
+          for file in site/download/*/teji-*; do echo changed >> "$file"; done
+          if sh scripts/install.sh; then exit 1; fi
+      - name: Install on Windows
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          Start-Process python -ArgumentList '-m http.server 8000 --bind 127.0.0.1 --directory site' -NoNewWindow
+          Start-Sleep 3
+          Get-Content -Raw scripts/install.ps1 | Invoke-Expression
+          $found = & "$env:TEJI_INSTALL_DIR\teji.exe" --version
+          if ("$found" -notlike "*$env:TEJI_VERSION*") { throw "Unexpected version: $found" }
+          $bin = $env:TEJI_INSTALL_DIR
+          $env:TEJI_INSTALL_DIR = "$env:RUNNER_TEMP\taken"
+          New-Item -ItemType Directory "$env:TEJI_INSTALL_DIR\teji.exe" | Out-Null
+          $refused = $false
+          try { Get-Content -Raw scripts/install.ps1 | Invoke-Expression } catch { $refused = "$_" -like '*is a folder*' }
+          if (-not $refused) { throw 'A folder in the way was not refused.' }
+          $env:TEJI_INSTALL_DIR = $bin
+          Get-ChildItem site\download\*\*.zip | ForEach-Object { Add-Content $_.FullName 'changed' }
+          $refused = $false
+          try { Get-Content -Raw scripts/install.ps1 | Invoke-Expression } catch { $refused = "$_" -like '*checksum*' }
+          if (-not $refused) { throw 'A changed file was installed.' }
+
+  publish:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      # To sign, as this workflow, a record of what it built.
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          path: files
+          merge-multiple: true
+      - name: Record that this workflow built the files
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: files/teji-*
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd files && sha256sum teji-* > checksums.txt)
+          awk -v head="## ${GITHUB_REF_NAME#v}" '/^## /{on = $0 == head; next} on' CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" files/* --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md

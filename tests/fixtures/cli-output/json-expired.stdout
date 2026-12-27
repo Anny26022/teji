@@ -1,0 +1,7 @@
+{
+  "error": {
+    "message": "session expired; run `teji auth login`",
+    "type": "Error"
+  },
+  "ok": false
+}
