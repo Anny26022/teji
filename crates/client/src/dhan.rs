@@ -830,6 +830,28 @@ pub const NEEDS_PRO_PLAN: &str = ". News, movers and technical data need Dhan's 
 pub const NEEDS_DATA_PLAN: &str =
     ". Quotes, candles, option chains and live prices need Dhan's paid data plan";
 
+/// Said after a refusal that can mean the shares are not approved for sale.
+pub const APPROVE_SHARES: &str =
+    "if you have not approved these shares for sale today, run `teji edis approve`";
+
+/// Whether Dhan's reason for refusing an order can mean that. Dhan does not document the
+/// words, so this looks for the names of the approval and for a short holding.
+#[must_use]
+pub fn may_need_approval(reason: &str) -> bool {
+    let reason = reason.to_ascii_lowercase();
+    [
+        "edis",
+        "tpin",
+        "t-pin",
+        "cdsl",
+        "ddpi",
+        "insufficient holding",
+        "scrip limit insufficient",
+    ]
+    .iter()
+    .any(|words| reason.contains(words))
+}
+
 fn api_error(status: u16, path: &str, body: &[u8]) -> Error {
     let parsed = serde_json::from_slice::<DhanError>(body).ok();
     let Some(error) = parsed.or_else(|| data_error(body)) else {

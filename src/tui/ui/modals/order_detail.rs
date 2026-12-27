@@ -9,6 +9,7 @@ use ratatui::layout::{Constraint, Layout};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Paragraph, Row, Table, Wrap};
+use teji_client::dhan::{APPROVE_SHARES, may_need_approval};
 
 pub(super) fn draw_order_detail(frame: &mut Frame, state: &OrderDetailState, app: &App) {
     let order = &state.order;
@@ -35,8 +36,15 @@ pub(super) fn draw_order_detail(frame: &mut Frame, state: &OrderDetailState, app
         .status_message
         .as_deref()
         .map(str::trim)
-        .filter(|msg| !msg.is_empty());
-    let reason_rows: u16 = match reason {
+        .filter(|msg| !msg.is_empty())
+        .map(|msg| {
+            if may_need_approval(msg) {
+                format!("{msg}; {APPROVE_SHARES}")
+            } else {
+                msg.to_owned()
+            }
+        });
+    let reason_rows: u16 = match &reason {
         Some(msg) => 2 + wrapped_rows(msg, inner_width),
         None => 0,
     };

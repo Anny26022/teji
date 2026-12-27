@@ -698,6 +698,15 @@ async fn slices_and_rejections_are_told_apart() {
     assert_eq!(some["children"][1]["error"]["message"], "Margin short");
     let none = slices(json!([{ "orderId": "2", "orderStatus": "REJECTED" }])).await;
     assert_eq!(why(none), "Dhan rejected order 2: Margin short");
+    let short = json!([{
+        "orderId": "2", "orderStatus": "REJECTED",
+        "omsErrorDescription": "RMS: Insufficient Holding Quantity"
+    }]);
+    let short = why(slices(short).await);
+    assert!(
+        short.ends_with("Quantity; if you have not approved these shares for sale today, run `teji edis approve`"),
+        "{short}"
+    );
 }
 
 #[tokio::test]

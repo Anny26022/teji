@@ -1227,12 +1227,17 @@ pub(crate) fn orders(value: &Value, empty: &str, doc: &mut Doc) {
     if !rejected.is_empty() {
         doc.blank()
             .line(vec![Cell::from("Rejected orders").tone(Tone::Dim)]);
+        let mut approve = false;
         for row in rejected {
             let reason = row["status_message"]
                 .as_str()
                 .or_else(|| row["status_message_raw"].as_str())
                 .unwrap_or("–");
+            approve |= teji_client::dhan::may_need_approval(reason);
             doc.line(vec![format!("{}  {reason}", s(row, "order_id")).into()]);
+        }
+        if approve {
+            doc.hint(teji_client::dhan::APPROVE_SHARES);
         }
     }
 }
