@@ -310,6 +310,9 @@ pub struct App {
     pub newer_release: Option<crate::app::release::Version>,
     pub circuits: HashMap<u32, Option<(f64, f64)>>,
     circuits_inflight: HashSet<u32>,
+    /// Limits on screen to read again, as they can change during the day.
+    circuits_stale: HashSet<u32>,
+    circuits_expired_at: Instant,
     /// When circuit limits were last asked for, or last failed.
     circuits_at: Option<Instant>,
     /// Failed requests for circuit limits in a row.

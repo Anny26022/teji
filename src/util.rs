@@ -490,7 +490,9 @@ pub fn save_json_atomic<T: serde::Serialize>(path: &Path, value: &T) -> Result<(
 fn read_json_file(path: &Path) -> Result<Value> {
     let raw = fs::read_to_string(path)
         .with_context(|| format!("failed to read JSON file {}", path.display()))?;
-    serde_json::from_str(&raw).with_context(|| format!("invalid JSON in {}", path.display()))
+    // Windows PowerShell starts the files it saves with a byte order mark.
+    serde_json::from_str(raw.trim_start_matches('\u{feff}'))
+        .with_context(|| format!("invalid JSON in {}", path.display()))
 }
 
 fn read_one_json(inline: Option<&str>, file: Option<&Path>, name: &str) -> Result<Value> {
@@ -536,11 +538,20 @@ pub(crate) fn number_or_text(value: &serde_json::Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        gtt_payload, order_modify_params, parse_key_values, validate_order_modify,
+        gtt_payload, order_modify_params, parse_key_values, read_json_file, validate_order_modify,
         validate_order_place,
     };
     use crate::cli::{Cli, Commands, ConfirmArgs, GttWriteArgs, OrdersCommands};
     use clap::Parser;
+
+    #[test]
+    fn a_json_file_saved_by_windows_powershell_is_read() {
+        let path = std::env::temp_dir().join(format!("teji-bom-{}.json", uuid::Uuid::new_v4()));
+        std::fs::write(&path, "\u{feff}[1]").unwrap();
+        let value = read_json_file(&path);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(value.unwrap(), serde_json::json!([1]));
+    }
 
     fn place_error(extra: &[&str]) -> Option<String> {
         let mut args = vec![

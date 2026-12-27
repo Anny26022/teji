@@ -38,6 +38,7 @@ impl App {
                 // Keep the display cache, but require a price from this connection for GTTs.
                 self.stale_ltps = self.ticks.keys().copied().collect();
                 self.circuit_failures = 0;
+                self.expire_circuits();
                 self.ensure_circuits();
             }
             TickerEvent::Reconnecting { reason, .. } => {

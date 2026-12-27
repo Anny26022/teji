@@ -115,6 +115,8 @@ impl App {
             newer_release: None,
             circuits: HashMap::new(),
             circuits_inflight: HashSet::new(),
+            circuits_stale: HashSet::new(),
+            circuits_expired_at: Instant::now(),
             circuits_at: None,
             circuit_failures: 0,
             candle_requests: CandleRequests::default(),
