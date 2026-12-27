@@ -78,19 +78,20 @@ fn ltp_cell(app: &App, gtt: &Gtt) -> String {
         .map_or_else(|| "–".to_string(), format::price)
 }
 
-fn order_cell(gtt: &Gtt) -> String {
+fn order_cell(gtt: &Gtt, privacy: bool) -> String {
     if gtt.orders.is_empty() {
         return ".".to_string();
     }
     gtt.orders
         .iter()
         .map(|order| {
-            format!(
-                "{} {} @ {}",
-                order.transaction_type,
-                order.quantity,
-                format::price(order.price)
-            )
+            let quantity = if privacy {
+                format::MASK.to_string()
+            } else {
+                order.quantity.to_string()
+            };
+            let price = format::price(order.price);
+            format!("{} {quantity} @ {price}", order.transaction_type)
         })
         .collect::<Vec<_>>()
         .join(" / ")
@@ -117,7 +118,7 @@ fn gtt_columns(app: &App, gtts: &[Gtt], marking: bool, sortable: &[usize]) -> Ve
         &mut cols,
         GTT_ORDER,
         gtts.iter()
-            .map(|gtt| format::display_width(&order_cell(gtt))),
+            .map(|gtt| format::display_width(&order_cell(gtt, app.privacy))),
     );
     cols
 }
@@ -192,7 +193,7 @@ pub fn draw_gtts_pane(
                     &|| right(gtt_triggers(gtt)),
                     &|| right(ltp_cell(app, gtt)),
                     &|| Cell::from(Span::styled(gtt.status.clone(), status_style)),
-                    &|| Cell::from(Span::styled(order_cell(gtt), side_style)),
+                    &|| Cell::from(Span::styled(order_cell(gtt, app.privacy), side_style)),
                     &|| Cell::from(Span::styled(created(), format::dim())),
                 ],
             )
@@ -362,10 +363,13 @@ mod gtt_tests {
             vec![1000.0, 1150.0],
         );
         assert_eq!(
-            super::order_cell(&oco),
+            super::order_cell(&oco, false),
             "SELL 100 @ 995.00 / SELL 50 @ 1,155.00"
         );
-        assert_eq!(super::order_cell(&gtt("single", vec![], vec![700.0])), ".");
+        assert_eq!(
+            super::order_cell(&gtt("single", vec![], vec![700.0]), false),
+            "."
+        );
     }
 
     #[test]

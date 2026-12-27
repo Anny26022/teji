@@ -19,6 +19,7 @@ mod navigation;
 mod notifications;
 mod palette;
 mod panes;
+mod privacy;
 mod recent_writes;
 mod reconcile;
 mod state;
@@ -375,6 +376,8 @@ pub struct App {
 
     pub derivatives_chain: pane_state::ChainPane,
     pub(in crate::tui) option_oi_lots: bool,
+    /// Whether the panes mask what you own and trade.
+    pub(in crate::tui) privacy: bool,
     pub(in crate::tui) greeks: crate::tui::greeks::State,
     pub(in crate::tui) deep_depth: crate::tui::deep_depth::State,
 

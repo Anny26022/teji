@@ -106,10 +106,15 @@ const ALERT_TABLE_ROWS: u16 = 4;
 
 /// What the panel says about `alert`, naming as many of its orders as fit in
 /// `rows`, and the height that takes.
-fn fit_alert_detail(area_width: u16, rows: u16, alert: &Alert) -> (Vec<Line<'static>>, u16) {
+fn fit_alert_detail(
+    area_width: u16,
+    rows: u16,
+    alert: &Alert,
+    privacy: bool,
+) -> (Vec<Line<'static>>, u16) {
     let mut orders = ALERT_BASKET_ROWS;
     loop {
-        let lines = alert_detail_lines(alert, orders);
+        let lines = alert_detail_lines(alert, privacy, orders);
         let height = alert_detail_height(area_width, &lines);
         if height <= rows || orders == 0 {
             return (lines, height);
@@ -127,7 +132,7 @@ fn alert_detail_height(area_width: u16, lines: &[Line<'_>]) -> u16 {
         .fold(2, u16::saturating_add)
 }
 
-fn alert_detail_lines(alert: &Alert, orders: usize) -> Vec<Line<'static>> {
+fn alert_detail_lines(alert: &Alert, privacy: bool, orders: usize) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     if !alert_reason(alert).is_empty() {
         lines.push(Line::from(vec![
@@ -146,6 +151,10 @@ fn alert_detail_lines(alert: &Alert, orders: usize) -> Vec<Line<'static>> {
             ),
         ]));
         for item in basket.items.iter().take(orders) {
+            let mut params = item.params.clone();
+            if privacy && let Some(quantity) = params.get_mut("quantity") {
+                *quantity = format::MASK.into();
+            }
             lines.push(Line::from(Span::raw(format!(
                 "  {}  {}",
                 if item.exchange.is_empty() {
@@ -153,7 +162,7 @@ fn alert_detail_lines(alert: &Alert, orders: usize) -> Vec<Line<'static>> {
                 } else {
                     format!("{}:{}", item.exchange, item.tradingsymbol)
                 },
-                basket_item_summary(&item.params),
+                basket_item_summary(&params),
             ))));
         }
         if basket.items.len() > orders {
@@ -315,7 +324,7 @@ pub fn draw_alerts_pane(
     let history_rows = history.map_or(0, |state| history_height(area.height, state));
     let detail_rows = area.height.saturating_sub(ALERT_TABLE_ROWS + history_rows);
     let detail = selected_alert_with_detail(alerts, list).map(|alert| {
-        let (lines, height) = fit_alert_detail(area.width, detail_rows, alert);
+        let (lines, height) = fit_alert_detail(area.width, detail_rows, alert, app.privacy);
         (alert, lines, height)
     });
     let [table_area, detail_area, history_area] = Layout::vertical([
@@ -698,7 +707,7 @@ mod alerts_tests {
             alert.disabled_reason.as_deref().unwrap_or("")
         );
         assert_eq!(
-            alert_detail_height(width, &alert_detail_lines(&alert, 5)),
+            alert_detail_height(width, &alert_detail_lines(&alert, false, 5)),
             2 + super::super::super::modals::wrapped_rows(&reason, width - 2)
         );
     }

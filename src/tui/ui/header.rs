@@ -131,10 +131,28 @@ fn strip_pieces(workspaces: &Workspaces, active: WorkspaceId, width: u16) -> Vec
 
 const STATUS_SEP: &str = " | ";
 
+/// What the header says about the money you can trade with.
+#[derive(Clone, Copy)]
+enum Account {
+    Known(Option<f64>),
+    /// Privacy mode is on.
+    Hidden,
+}
+
+impl Account {
+    fn of(app: &App) -> Self {
+        if app.privacy {
+            Self::Hidden
+        } else {
+            Self::Known(app.margin_available)
+        }
+    }
+}
+
 fn status_line(
     ws_state: WsState,
     fatal_reason: Option<&str>,
-    margin: Option<f64>,
+    account: Account,
     newer: Option<Version>,
     now: u64,
     uptime_secs: u64,
@@ -176,11 +194,14 @@ fn status_line(
         "pre-open" => Style::default().fg(format::warning()),
         _ => format::dim(),
     };
-    let mut fields = vec![
-        (phase.to_string(), phase_style),
-        (format::clock_ist(now), format::dim()),
-    ];
-    if let Some(available) = margin {
+    let mut fields = Vec::new();
+    if matches!(account, Account::Hidden) {
+        // First, so that a narrow header still shows it.
+        fields.push(("privacy on".to_string(), format::dim()));
+    }
+    fields.push((phase.to_string(), phase_style));
+    fields.push((format::clock_ist(now), format::dim()));
+    if let Account::Known(Some(available)) = account {
         fields.push((
             format!("{} available", format::inr(available)),
             format::dim(),
@@ -272,7 +293,7 @@ pub(super) fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
         Paragraph::new(status_line(
             app.ws_state,
             app.ws_fatal.as_deref(),
-            app.margin_available,
+            Account::of(app),
             app.newer_release,
             now,
             app.started_at.elapsed().as_secs(),
@@ -286,7 +307,7 @@ pub(super) fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{bar_style, draw_header, pieces_width, status_line, strip_pieces};
+    use super::{Account, bar_style, draw_header, pieces_width, status_line, strip_pieces};
     use crate::app::release::Version;
     use crate::tui::app::App;
     use crate::tui::event::WsState;
@@ -313,7 +334,7 @@ mod tests {
         text(&status_line(
             ws,
             None,
-            margin,
+            Account::Known(margin),
             None,
             FIXTURE_NOW,
             FIXTURE_UPTIME,
@@ -328,7 +349,7 @@ mod tests {
             text(&status_line(
                 WsState::Connected,
                 None,
-                None,
+                Account::Known(None),
                 Version::parse("9.0.0"),
                 FIXTURE_NOW,
                 FIXTURE_UPTIME,
@@ -368,7 +389,7 @@ mod tests {
             let line = status_line(
                 WsState::Connected,
                 None,
-                None,
+                Account::Known(None),
                 None,
                 now,
                 FIXTURE_UPTIME,
@@ -424,7 +445,7 @@ mod tests {
         let long = text(&status_line(
             WsState::Connected,
             None,
-            None,
+            Account::Known(None),
             None,
             FIXTURE_NOW,
             99 * 3600 + 59 * 60,
@@ -434,7 +455,7 @@ mod tests {
         let tight = text(&status_line(
             WsState::Connected,
             None,
-            None,
+            Account::Known(None),
             None,
             FIXTURE_NOW,
             99 * 3600 + 59 * 60,
@@ -480,7 +501,7 @@ mod tests {
             let line = status_line(
                 state,
                 expired.then_some(crate::tui::app::SESSION_EXPIRED),
-                None,
+                Account::Known(None),
                 None,
                 FIXTURE_NOW,
                 FIXTURE_UPTIME,
@@ -497,7 +518,7 @@ mod tests {
         let line = status_line(
             WsState::Closed,
             Some("ticker subscription limit exceeded"),
-            None,
+            Account::Known(None),
             None,
             FIXTURE_NOW,
             FIXTURE_UPTIME,
@@ -528,7 +549,7 @@ mod tests {
         let line = status_line(
             WsState::Connected,
             None,
-            Some(1.0),
+            Account::Known(Some(1.0)),
             None,
             FIXTURE_NOW,
             FIXTURE_UPTIME,
@@ -568,7 +589,7 @@ mod tests {
                     Paragraph::new(status_line(
                         app.ws_state,
                         app.ws_fatal.as_deref(),
-                        app.margin_available,
+                        Account::of(app),
                         app.newer_release,
                         FIXTURE_NOW,
                         FIXTURE_UPTIME,

@@ -28,7 +28,14 @@ pub(super) fn funds_lines(app: &App) -> Vec<Line<'static>> {
     .map(|(label, value)| {
         Line::from(vec![
             Span::styled(format!("{label:<label_width$}"), format::dim()),
-            Span::raw(format!("{:>value_width$}", format::inr(value))),
+            Span::raw(format!(
+                "{:>value_width$}",
+                if app.privacy {
+                    format::MASK.into()
+                } else {
+                    format::inr(value)
+                }
+            )),
         ])
     })
     .collect()

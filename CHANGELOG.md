@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Privacy key:** `H` hides your funds, quantities, average prices, values and P&L while you share the screen, and `H` again shows them. Forms and order reviews still show their figures, because you check those before you send. The choice is kept for the next start.
 - **Two changes in a row:** after you change an order, a forever order or an alert, you can change it again once its new version has loaded. A second change made before that could undo the first.
 - **Editing an alert:** if the alert went off or changed while its form was open, teji asks you to open it again. Saving used to switch it back on.
 - **Refreshes:** a failed refresh no longer hides an answer that did arrive, and an older reply no longer replaces newer funds.

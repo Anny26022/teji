@@ -168,6 +168,9 @@ impl App {
                 }
             }
             Some(Modal::Funds) => {
+                if key.code == KeyCode::Char('H') {
+                    self.toggle_privacy();
+                }
                 if !matches!(key.code, KeyCode::Esc | KeyCode::Char('q' | 'F')) {
                     self.modals.push(Modal::Funds);
                 }
@@ -288,6 +291,8 @@ impl App {
             }
 
             KeyCode::Char('F') => self.modals.push(Modal::Funds),
+
+            KeyCode::Char('H') => self.toggle_privacy(),
 
             KeyCode::Char('n') => self.open_notes(),
 

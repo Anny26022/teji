@@ -252,6 +252,7 @@ The app writes `tui.json` as you change things, and you can edit it while teji i
 | `default_product` | `CNC`, `MIS`, `NRML`, `MTF` |
 | `remember_fno_quantity` | `true` keeps your last futures and options quantity in the form |
 | `option_oi_lots` | `true` shows open interest in lots |
+| `privacy` | `true` hides your account figures, as `H` does |
 | `positions_grouping` | `underlying`, `underlying_expiry` |
 | `movers_universe` | `nifty50`, `nifty100`, `nifty500`, `fno`, `all` |
 | `on_fill` | A command to run when an order fills |

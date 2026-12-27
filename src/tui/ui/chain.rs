@@ -435,6 +435,12 @@ fn interest_cells(app: &App, leg: Greeks, lot: u32, call: bool) -> [Cell<'static
     ]
 }
 
+/// The quantity you hold in a leg. The mark for it shows what you hold and which way.
+fn held(app: &App, leg: Option<&OptionLeg>) -> Option<i64> {
+    let token = leg.filter(|_| !app.privacy)?.instrument_token;
+    app.open_quantity(token)
+}
+
 fn interest_row(
     app: &App,
     row: &OptionRow,
@@ -448,11 +454,10 @@ fn interest_row(
         })
         .unwrap_or_default()
     };
-    let held = |leg: Option<&OptionLeg>| app.open_quantity(leg?.instrument_token);
     let (call, put) = (row.call.as_ref(), row.put.as_ref());
     let [call_change, call_bar, call_oi] = side(call, true);
     let [put_change, put_bar, put_oi] = side(put, false);
-    let strike = strike_cell(row.strike, strike, held(call), held(put));
+    let strike = strike_cell(row.strike, strike, held(app, call), held(app, put));
     let cells = [
         call_change,
         call_bar,
@@ -498,7 +503,6 @@ fn chain_rows(
             .map(|leg| app.greeks.leg(leg.instrument_token))
     };
     let two_places = |value: Option<f64>| value.map_or_else(dash, |value| format!("{value:.2}"));
-    let held = |leg: Option<&OptionLeg>| app.open_quantity(leg?.instrument_token);
 
     chain
         .rows
@@ -562,8 +566,8 @@ fn chain_rows(
                         strike_cell(
                             row.strike,
                             strike_style,
-                            held(row.call.as_ref()),
-                            held(row.put.as_ref()),
+                            held(app, row.call.as_ref()),
+                            held(app, row.put.as_ref()),
                         )
                     },
                     &|| match greeks(row.put.as_ref()) {
