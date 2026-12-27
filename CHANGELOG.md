@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.3
 
 - **Privacy key:** `H` hides your funds, quantities, average prices, values and P&L while you share the screen, and `H` again shows them. Forms and order reviews still show their figures, because you check those before you send. The choice is kept for the next start.
 - **Watchlist groups:** put rows under headings of your own with `:wl group NAME` in the app, or `teji watchlist group LIST EXCHANGE:SYMBOL NAME`. Without a name, the row leaves its group.
