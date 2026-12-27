@@ -951,6 +951,83 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn an_order_changed_just_now_opens_only_after_a_refresh() {
+        let (mut app, mut order) = reviewed_modify();
+        enter(&mut app);
+        assert!(app.pending_action && app.modals.is_empty());
+        app.open_modify_ticket(&order);
+        assert!(app.modals.is_empty(), "the change is on its way");
+        app.on_data(DataEvent::OrderModified(Ok(order.order_id.clone())));
+        app.open_modify_ticket(&order);
+        assert!(app.modals.is_empty(), "the row is from before the change");
+        order.price = 101.0;
+        app.on_data(DataEvent::Refreshed {
+            asked_at: std::time::Instant::now(),
+            book: Box::new(DataEvent::Orders(Ok(vec![order.clone()]))),
+        });
+        app.open_modify_ticket(&order);
+        assert!(matches!(app.modals.last(), Some(Modal::Ticket(_))));
+    }
+
+    #[tokio::test]
+    async fn a_gtt_changed_just_now_opens_only_after_a_refresh() {
+        let gtt = |price: f64| {
+            let mut gtt = crate::tui::data::test_models::gtt();
+            gtt.condition.trigger_values = vec![90.0];
+            gtt.condition.instrument_token = Some(1);
+            gtt.orders.truncate(1);
+            gtt.orders[0].price = price;
+            gtt
+        };
+        let read = |asked_at, gtts| DataEvent::Refreshed {
+            asked_at,
+            book: Box::new(DataEvent::Gtts(gtts)),
+        };
+        let refused = |app: &mut App| {
+            app.open_gtt_modify(&gtt(89.0));
+            assert!(app.modals.is_empty(), "the row is from before the change");
+        };
+        for reply in [Ok("1".to_string()), Err("timed out".to_string())] {
+            let mut app = listed_app();
+            app.on_data(DataEvent::Gtts(Ok(vec![gtt(89.0)])));
+            app.open_gtt_modify(&gtt(89.0));
+            edit_ticket(&mut app, |state| state.price = "88".to_string());
+            enter(&mut app);
+            let before = std::time::Instant::now();
+            enter(&mut app);
+            assert!(app.pending_action && app.modals.is_empty());
+            refused(&mut app);
+            app.on_data(DataEvent::GttModified(reply));
+            refused(&mut app);
+            app.on_data(read(before, Ok(vec![gtt(89.0)])));
+            refused(&mut app);
+            app.on_data(read(std::time::Instant::now(), Err("503".into())));
+            refused(&mut app);
+            app.on_data(read(std::time::Instant::now(), Ok(vec![gtt(88.0)])));
+            app.open_gtt_modify(&gtt(88.0));
+            assert!(matches!(app.modals.last(), Some(Modal::Ticket(_))));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_refresh_does_not_hide_an_earlier_answer() {
+        let mut app = listed_app();
+        let first = std::time::Instant::now();
+        let later = first + std::time::Duration::from_millis(1);
+        let orders = DataEvent::Orders(Ok(vec![sample_order("OPEN")]));
+        for (asked_at, book) in [
+            (later, DataEvent::Orders(Err("timed out".into()))),
+            (first, orders),
+        ] {
+            app.on_data(DataEvent::Refreshed {
+                asked_at,
+                book: Box::new(book),
+            });
+        }
+        assert_eq!(app.orders.as_ref().map(Vec::len), Some(1));
+    }
+
     fn review_quantity(app: &App) -> &str {
         let Some(Modal::Confirm(review)) = app.modals.last() else {
             panic!("the review stays open");

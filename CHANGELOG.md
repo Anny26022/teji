@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Two changes in a row:** after you change an order, a forever order or an alert, you can change it again once its new version has loaded. A second change made before that could undo the first.
+- **Editing an alert:** if the alert went off or changed while its form was open, teji asks you to open it again. Saving used to switch it back on.
+- **Refreshes:** a failed refresh no longer hides an answer that did arrive, and an older reply no longer replaces newer funds.
+
 ## 0.1.2
 
 - **New releases:** the app shows when a newer teji is out, and `teji doctor` says how to update. It asks GitHub once a day and sends nothing about you or your account. Set `"update_check": false` in `tui.json` to stop it.

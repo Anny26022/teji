@@ -1,4 +1,5 @@
 use super::charts::now_epoch;
+use super::recent_writes::RecentWrites;
 use super::{App, InstrumentReload, marketwatch};
 use crate::tui::alerts;
 use crate::tui::candles::{CandleRequests, CandleStore};
@@ -157,7 +158,9 @@ impl App {
             alerts_gen: 0,
             alert_fetch_requests: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             alerts_applied: data::AlertListSequence::default(),
-            alert_status_pending: HashSet::new(),
+            alert_writes: RecentWrites::default(),
+            gtt_writes: RecentWrites::default(),
+            order_writes: RecentWrites::default(),
             greeks: crate::tui::greeks::State::default(),
             deep_depth: crate::tui::deep_depth::State::default(),
             watched_alerts: Vec::new(),

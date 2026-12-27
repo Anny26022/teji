@@ -38,6 +38,17 @@ pub struct Toast {
 }
 
 impl App {
+    /// Whether a change to the row is still loading, after saying so.
+    pub(super) fn still_changing(&mut self, what: &str, changing: bool) -> bool {
+        if changing {
+            self.toast(
+                ToastLevel::Info,
+                format!("your last change to this {what} is still loading; try again in a moment"),
+            );
+        }
+        changing
+    }
+
     pub fn toast(&mut self, level: ToastLevel, text: impl Into<String>) {
         let unix = now_epoch();
         let failed = level == ToastLevel::Error;

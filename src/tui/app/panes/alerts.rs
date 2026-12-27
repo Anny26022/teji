@@ -187,8 +187,8 @@ impl App {
                         );
                     }
                     KeyCode::Char('r') => {
-                        if self.alert_status_pending.contains(&alert.uuid) {
-                            self.toast(ToastLevel::Info, "this alert is already being updated");
+                        let changing = self.alert_writes.contains(&alert.uuid);
+                        if self.still_changing("alert", changing) {
                             return;
                         }
                         let status = if data::alert_is_enabled(&alert) {
@@ -227,7 +227,7 @@ impl App {
                                     },
                                 ))));
                         } else {
-                            self.alert_status_pending.insert(alert.uuid.clone());
+                            self.alert_writes.sent(alert.uuid.clone());
                             self.begin_write();
                             data::spawn_set_alert_status(
                                 self.client.clone(),

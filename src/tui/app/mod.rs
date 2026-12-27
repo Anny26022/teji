@@ -19,6 +19,7 @@ mod navigation;
 mod notifications;
 mod palette;
 mod panes;
+mod recent_writes;
 mod reconcile;
 mod state;
 mod subscriptions;
@@ -387,7 +388,9 @@ pub struct App {
     alerts_gen: u64,
     pub(in crate::tui) alert_fetch_requests: std::sync::Arc<std::sync::atomic::AtomicU64>,
     alerts_applied: data::AlertListSequence,
-    alert_status_pending: HashSet<String>,
+    alert_writes: recent_writes::RecentWrites<String>,
+    gtt_writes: recent_writes::RecentWrites<i64>,
+    order_writes: recent_writes::RecentWrites<String>,
     /// The alerts on this computer that are on, ready to compare with prices.
     watched_alerts: Vec<alerts::WatchedAlert>,
     toasts: VecDeque<Toast>,

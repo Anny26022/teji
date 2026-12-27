@@ -59,6 +59,7 @@ impl App {
         let tx = self.events_tx.clone();
         let request = self.next_alert_request();
         if let Some(uuid) = &state.uuid {
+            self.alert_writes.sent(uuid.clone());
             data::spawn_modify_alert(client, tx, request, uuid.clone(), label, params);
         } else {
             if !self.duplicate_is_allowed(state, level) {
@@ -254,6 +255,7 @@ mod tests {
         assert!(matches!(state.stage, AlertFormStage::Submitting(_)));
 
         app.on_data(DataEvent::AlertModified {
+            uuid: ato_alert().uuid,
             request: Some(pending_alert_request(&app)),
             result: Err("InputException: Invalid operator".to_string()),
         });
@@ -271,6 +273,7 @@ mod tests {
         render(&app, W, H);
         app.on_key(char_key_code(KeyCode::Enter));
         app.on_data(DataEvent::AlertModified {
+            uuid: ato_alert().uuid,
             request: Some(pending_alert_request(&app)),
             result: Ok("buy gold".to_string()),
         });
@@ -404,6 +407,80 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_long_form_scrolls_to_why_it_was_not_sent() {
+        let mut alert = ato_alert();
+        let items = &mut alert.basket.as_mut().unwrap().items;
+        *items = vec![items[0].clone(); 15];
+        let mut app = test_app();
+        app.set_alerts(vec![alert.clone()]);
+        app.open_alert_edit(&alert);
+        app.on_key(char_key_code(KeyCode::Enter));
+        assert_eq!(stage(&app), AlertFormStage::Review);
+        render(&app, 80, 24);
+        alert.status = teji_client::AlertStatus::Disabled;
+        app.set_alerts(vec![alert]);
+        app.on_key(char_key_code(KeyCode::Enter));
+        assert_eq!(stage(&app), AlertFormStage::Edit);
+        let shown = super::super::super::test_support::screen(&app, 80, 24);
+        assert!(shown.contains("edit it again"), "{shown}");
+    }
+
+    #[tokio::test]
+    async fn an_edit_is_not_sent_over_a_change_made_elsewhere() {
+        type Change = fn(&mut crate::tui::data::Alert);
+        let changes: [(&str, Change, bool); 7] = [
+            ("nothing", |_| {}, true),
+            ("a count", |alert| alert.alert_count += 1, true),
+            ("the level", |alert| alert.rhs_constant = 120.0, false),
+            ("the operator", |alert| alert.operator = "<=".into(), false),
+            (
+                "it fired",
+                |alert| alert.status = teji_client::AlertStatus::Disabled,
+                false,
+            ),
+            (
+                "an order",
+                |alert| {
+                    alert.basket.as_mut().unwrap().items[0].params["quantity"] = 20.into();
+                },
+                false,
+            ),
+            ("it was deleted", |alert| alert.uuid = "other".into(), false),
+        ];
+        for (what, change, sent) in changes {
+            for in_review in [true, false] {
+                let mut app = test_app();
+                app.set_alerts(vec![ato_alert()]);
+                app.open_alert_edit(&ato_alert());
+                for _ in 0..4 {
+                    app.on_key(char_key_code(KeyCode::Tab));
+                }
+                app.on_key(char_key('c'));
+                app.on_key(char_key_code(KeyCode::Tab));
+                if in_review {
+                    app.on_key(char_key_code(KeyCode::Enter));
+                    assert_eq!(stage(&app), AlertFormStage::Review, "{what}");
+                }
+                let mut alert = ato_alert();
+                change(&mut alert);
+                app.set_alerts(vec![alert]);
+                for _ in 0..3 {
+                    render(&app, W, H);
+                    app.on_key(char_key_code(KeyCode::Enter));
+                }
+                assert_eq!(app.has_writes_in_flight(), sent, "{what}");
+                if !sent {
+                    let Some(Modal::Alert(state)) = app.modals.last() else {
+                        panic!("{what}: the form stays open");
+                    };
+                    let issue = issue_message(state).expect("a reason");
+                    assert!(issue.starts_with("this alert"), "{what}: {issue}");
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn an_alert_reply_resolves_only_the_submission_that_sent_it() {
         use crate::tui::data::DataEvent;
         use teji_client::{BasketOperation, BasketWrite};
@@ -428,16 +505,22 @@ mod tests {
         assert!(app.modals.is_empty(), "Esc abandons the submitting form");
 
         app.open_alert_edit(&ato_alert());
+        assert!(app.modals.is_empty(), "its first edit is still on its way");
+        let mut other = ato_alert();
+        other.uuid = "other".to_string();
+        app.open_alert_edit(&other);
         send(&mut app);
         let second = pending_alert_request(&app);
         assert_ne!(first, second, "each submission has its own identity");
 
         app.on_data(DataEvent::AlertModified {
+            uuid: ato_alert().uuid,
             request: Some(first),
             result: Ok("buy gold".to_string()),
         });
 
         app.on_data(DataEvent::AlertModified {
+            uuid: ato_alert().uuid,
             request: None,
             result: Ok("buy gold".to_string()),
         });
@@ -455,6 +538,7 @@ mod tests {
         );
 
         app.on_data(DataEvent::AlertModified {
+            uuid: ato_alert().uuid,
             request: Some(second),
             result: Err("InputException: rejected".to_string()),
         });

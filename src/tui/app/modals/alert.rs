@@ -73,6 +73,9 @@ pub struct AlertFormState {
 
     pub uuid: Option<String>,
 
+    /// The alert as the form was filled from it.
+    pub seen: Option<Box<Alert>>,
+
     pub status: AlertStatus,
 
     pub ato: bool,
@@ -173,8 +176,10 @@ impl AlertFormState {
     pub fn fail(&mut self, issue: FormIssue<AlertFormFocus>) {
         if let Some(field) = issue.field {
             self.focus_field(field);
+            self.viewport.request_reveal();
+        } else {
+            self.viewport.scroll_to_end();
         }
-        self.viewport.request_reveal();
         self.issue = Some(issue);
     }
 
@@ -273,6 +278,7 @@ impl App {
             tick_size,
             issue: None,
             uuid: None,
+            seen: None,
             status: AlertStatus::Enabled,
 
             ato: false,
@@ -285,6 +291,9 @@ impl App {
     }
 
     pub(in crate::tui::app) fn open_alert_edit(&mut self, alert: &Alert) {
+        if self.still_changing("alert", self.alert_writes.contains(&alert.uuid)) {
+            return;
+        }
         if self.client.is_dhan()
             && crate::tui::data::alert_is_ato(alert)
             && !crate::tui::data::alert_is_enabled(alert)
@@ -346,6 +355,7 @@ impl App {
             tick_size,
             issue: None,
             uuid: Some(alert.uuid.clone()),
+            seen: Some(Box::new(alert.clone())),
             status: alert.status,
             ato: crate::tui::data::alert_is_ato(alert),
             was_ato: crate::tui::data::alert_is_ato(alert),
@@ -491,11 +501,31 @@ impl App {
         self.stage_alert_save(state, level)
     }
 
-    /// The level in the form, unless the price is there already.
+    /// An edit sends the whole alert, so it must not start from an older one. One
+    /// that went off meanwhile would be switched on again.
+    fn check_edited_alert(&self, state: &AlertFormState) -> Result<(), FormIssue<AlertFormFocus>> {
+        let (Some(seen), Some(alerts)) = (&state.seen, &self.alerts) else {
+            return Ok(());
+        };
+        let Some(alert) = alerts.iter().find(|alert| alert.uuid == seen.uuid) else {
+            return Err(FormIssue::general("this alert is not in the list now"));
+        };
+        if alerts::same_alert(seen, alert) {
+            return Ok(());
+        }
+        Err(FormIssue::general(format!(
+            "this alert is {}, {} now. Close this form and edit it again",
+            crate::tui::data::alert_condition(alert),
+            alert.status
+        )))
+    }
+
+    /// The level in the form, unless the alert changed or the price is there already.
     pub(super) fn entered_alert_level(
         &self,
         state: &AlertFormState,
     ) -> Result<f64, FormIssue<AlertFormFocus>> {
+        self.check_edited_alert(state)?;
         let level = state
             .level
             .trim()
