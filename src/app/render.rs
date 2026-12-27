@@ -1,4 +1,6 @@
-use crate::app::errors::{MissingSession, error_type, format_error, with_outcome_note};
+use crate::app::errors::{
+    MissingSession, SignInRefused, error_type, format_error, with_outcome_note,
+};
 use crate::instruments::InstrumentStore;
 use crate::positions::{PositionGroup, PositionGrouping, current_year};
 use crate::tui::format;
@@ -400,7 +402,12 @@ impl Doc {
             format!("{} {}", s(value, "method"), s(value, "path")).into(),
         ]);
         let mut fields = Vec::new();
-        for pair in value["query"].as_array().into_iter().flatten() {
+        // A form with a repeated field is a list of pairs too.
+        for pair in [&value["query"], &value["body"]["form"]]
+            .into_iter()
+            .filter_map(Value::as_array)
+            .flatten()
+        {
             if let [key, value] = pair.as_array().map_or(&[][..], Vec::as_slice) {
                 fields.push((clean(&scalar(key)), scalar(value).into()));
             }
@@ -848,6 +855,7 @@ pub(crate) fn path(value: &Value, doc: &mut Doc) {
 }
 
 pub(crate) fn error(error: &anyhow::Error, doc: &mut Doc) {
+    let refused = error.downcast_ref::<SignInRefused>();
     let message = match error.downcast_ref::<teji_client::Error>() {
         Some(teji_client::Error::Api(api)) => with_outcome_note(
             error,
@@ -858,10 +866,17 @@ pub(crate) fn error(error: &anyhow::Error, doc: &mut Doc) {
                 api.status
             ),
         ),
+        Some(answer) if refused.is_some() => {
+            teji_client::error::sanitize_error(&answer.to_string())
+        }
         _ => format_error(error),
     };
     doc.blocks.push(Block::Note("error", clean(&message)));
-    if error.downcast_ref::<MissingSession>().is_some() || error_type(error) == "TokenException" {
+    if let Some(SignInRefused(help)) = refused {
+        doc.hint(help);
+    } else if error.downcast_ref::<MissingSession>().is_some()
+        || error_type(error) == "TokenException"
+    {
         doc.hint("run `teji auth login` to sign in again");
     }
 }
@@ -1212,12 +1227,17 @@ pub(crate) fn orders(value: &Value, empty: &str, doc: &mut Doc) {
     if !rejected.is_empty() {
         doc.blank()
             .line(vec![Cell::from("Rejected orders").tone(Tone::Dim)]);
+        let mut approve = false;
         for row in rejected {
             let reason = row["status_message"]
                 .as_str()
                 .or_else(|| row["status_message_raw"].as_str())
                 .unwrap_or("–");
+            approve |= teji_client::dhan::may_need_approval(reason);
             doc.line(vec![format!("{}  {reason}", s(row, "order_id")).into()]);
+        }
+        if approve {
+            doc.hint(teji_client::dhan::APPROVE_SHARES);
         }
     }
 }
@@ -1997,13 +2017,31 @@ mod tests {
 
     #[test]
     fn only_typed_session_errors_get_login_hints() {
-        for (kind, hint) in [
-            (teji_client::error::ErrorKind::Token, true),
-            (teji_client::error::ErrorKind::Input, false),
+        use teji_client::error::ErrorKind;
+        let denied = |kind| {
+            anyhow::Error::from(teji_client::Error::Api(teji_client::error::ApiError::new(
+                kind, "denied", 403, None,
+            )))
+        };
+        for (failure, expected) in [
+            (
+                denied(ErrorKind::Token),
+                "error: denied (TokenException, HTTP 403)\nhint: run `teji auth login` to sign in again\n",
+            ),
+            (
+                denied(ErrorKind::Token).context(SignInRefused("check the PIN")),
+                "error: denied (TokenException, HTTP 403)\nhint: check the PIN\n",
+            ),
+            (
+                anyhow::Error::from(teji_client::Error::Refused("Invalid TOTP".into()))
+                    .context(SignInRefused("check the PIN")),
+                "error: Invalid TOTP\nhint: check the PIN\n",
+            ),
+            (
+                denied(ErrorKind::Input),
+                "error: denied (InputException, HTTP 403)\n",
+            ),
         ] {
-            let failure = anyhow::Error::from(teji_client::Error::Api(
-                teji_client::error::ApiError::new(kind, "denied", 403, None),
-            ));
             let mut doc = Doc::default();
             error(&failure, &mut doc);
             let mut stdout = Vec::new();
@@ -2011,14 +2049,7 @@ mod tests {
             doc.write(&mut stdout, Term::default(), &mut stderr, Term::default())
                 .unwrap();
             assert_eq!(stdout, b"");
-            assert_eq!(
-                String::from_utf8(stderr).unwrap(),
-                if hint {
-                    "error: denied (TokenException, HTTP 403)\nhint: run `teji auth login` to sign in again\n"
-                } else {
-                    "error: denied (InputException, HTTP 403)\n"
-                }
-            );
+            assert_eq!(String::from_utf8(stderr).unwrap(), expected);
         }
     }
 

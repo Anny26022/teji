@@ -74,9 +74,14 @@ impl PaneVerb {
 #[derive(Debug, Clone, PartialEq)]
 pub enum WatchlistCmd {
     Switch(String),
-    SwitchId { id: String, name: String },
+    SwitchId {
+        id: String,
+        name: String,
+    },
     Rename(String),
     Delete,
+    /// Puts the selected row in a group, or in none without a name.
+    Group(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,7 +141,7 @@ impl Keyword {
             "buy" | "sell" => format!("{} SYMBOL [QTY] [@PRICE]", self.word),
             "alert" => "alert [SYMBOL]: new price alert".to_string(),
             "theme" => "theme PRESET: Enter saves".to_string(),
-            "wl" => "wl NAME · wl rename NAME · wl delete".to_string(),
+            "wl" => "wl NAME · wl rename NAME · wl delete · wl group NAME".to_string(),
             "quit" => "quit: leave the terminal".to_string(),
             _ => unreachable!("keyword catalog defines syntax for {}", self.word),
         }
@@ -294,6 +299,7 @@ pub enum WatchlistDraft {
     Rename { name: String },
     Delete,
     DeleteExtra,
+    Group { name: String },
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -511,6 +517,9 @@ fn analyze_watchlist(input: &str, after_wl: usize) -> WatchlistDraft {
         },
         "delete" if tail.is_empty() => WatchlistDraft::Delete,
         "delete" => WatchlistDraft::DeleteExtra,
+        "group" => WatchlistDraft::Group {
+            name: tail.to_string(),
+        },
         _ => WatchlistDraft::Name {
             range: arg_start..input.len(),
             name: body.to_string(),
@@ -985,6 +994,13 @@ mod tests {
         );
         assert_eq!(wl_draft("wl delete"), WatchlistDraft::Delete);
         assert_eq!(wl_draft("wl delete extra"), WatchlistDraft::DeleteExtra);
+        for (input, name) in [
+            ("wl group", ""),
+            ("wl group Private banks ", "Private banks"),
+        ] {
+            let name = name.to_string();
+            assert_eq!(wl_draft(input), WatchlistDraft::Group { name });
+        }
         assert_eq!(
             wl_draft("wl My List 2"),
             WatchlistDraft::Name {

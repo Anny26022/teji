@@ -228,6 +228,7 @@ mod render_tests {
                 "Enter a level to alert on.",
             )),
             uuid: None,
+            seen: None,
             status: teji_client::AlertStatus::Enabled,
             ato: false,
             was_ato: false,

@@ -14,7 +14,6 @@ pub enum Output {
         value: Value,
         renderer: Renderer,
     },
-    Text(String, Renderer),
     None,
     /// The command failed and has already printed why.
     Failed,
@@ -36,10 +35,6 @@ impl Output {
             value,
             renderer: Box::new(renderer),
         }
-    }
-
-    pub fn text(value: String, renderer: impl FnOnce(&Value, &mut Doc) + 'static) -> Self {
-        Self::Text(value, Box::new(renderer))
     }
 
     pub fn view(value: Value, renderer: impl FnOnce(&Value, &mut Doc) + 'static) -> Self {
@@ -71,12 +66,6 @@ fn print_to(
     let writer = &mut io::BufWriter::with_capacity(64 * 1024, writer);
     match output {
         Output::None | Output::Failed => {}
-        Output::Text(text, _) if json_mode => writeln!(writer, "{text}")?,
-        Output::Text(text, renderer) => {
-            let mut doc = Doc::default();
-            renderer(&Value::String(text), &mut doc);
-            doc.write(writer, stdout_term, stderr, stderr_term)?;
-        }
         Output::Json(value) | Output::View(value, _) | Output::Check { value, .. } if json_mode => {
             serde_json::to_writer_pretty(&mut *writer, &value).map_err(|error| {
                 match error.io_error_kind() {
@@ -155,10 +144,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn output_preserves_pretty_json_strings_text_and_newlines() {
+    fn output_preserves_pretty_json_strings_and_newlines() {
         for (output, json_mode, expected) in [
             (Output::None, true, ""),
-            (Output::text("text".into(), render::generic), true, "text\n"),
             (Output::Json(json!("hello")), false, "hello\n"),
             (Output::Json(json!("hello")), true, "\"hello\"\n"),
             (
@@ -186,7 +174,7 @@ mod tests {
         let (mut reader, mut stderr) = io::pipe().unwrap();
         let mut stdout = stderr.try_clone().unwrap();
         print_to(
-            Output::text("text".into(), |_, doc| {
+            Output::view(json!("text"), |_, doc| {
                 doc.line(vec!["before".into()]);
                 doc.warn("warning");
                 doc.line(vec!["after".into()]);
@@ -228,7 +216,7 @@ mod tests {
             }
         }
         let error = print_to(
-            Output::text("short".into(), render::generic),
+            Output::view(json!("short"), render::generic),
             true,
             &mut Fails,
             &mut Vec::new(),
@@ -273,7 +261,7 @@ mod tests {
     #[test]
     fn output_returns_write_errors_for_text_and_json() {
         for output in [
-            Output::text("text".into(), render::generic),
+            Output::view(json!("text"), render::generic),
             Output::Json(json!({"value":1})),
         ] {
             let mut writer = std::fs::OpenOptions::new()

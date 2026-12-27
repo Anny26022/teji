@@ -228,6 +228,11 @@ impl App {
         }
     }
 
+    pub(in crate::tui::app) fn selected_watch_row(&self) -> Option<&WatchItem> {
+        let index = self.watch_pane.target(&self.watch)?;
+        self.watch_items().get(index)
+    }
+
     pub(in crate::tui::app) fn exec_watchlist(&mut self, cmd: WatchlistCmd) {
         if self.watch.is_ephemeral() {
             self.toast_error("a --token watchlist is not saved to your account".to_string());
@@ -266,6 +271,27 @@ impl App {
                             name,
                         };
                         self.send_mutation(mutation, Origin::Command);
+                    }
+                    Err(err) => self.toast_error(err),
+                }
+            }
+
+            WatchlistCmd::Group(name) => {
+                let Some(row) = self.selected_watch_row().cloned() else {
+                    self.toast_error("select a row of the watchlist first".to_string());
+                    return;
+                };
+                match self.watch.writable(self.watch_pane.watch()) {
+                    Ok(watch) => {
+                        let mutation = Mutation::Group {
+                            watch: watch.clone(),
+                            item: row.id.clone(),
+                            label: row.label(),
+                            name,
+                        };
+                        let follow = Some(Follow::Item(row.id));
+                        self.send_mutation(mutation, Origin::Pane(PaneId::TradingWatch, follow));
+                        self.show_pane(PaneId::TradingWatch);
                     }
                     Err(err) => self.toast_error(err),
                 }

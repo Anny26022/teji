@@ -12,6 +12,16 @@ impl std::fmt::Display for MissingSession {
 
 impl std::error::Error for MissingSession {}
 
+/// Context on a sign-in that Dhan refused: what to do, as signing in again does not help.
+#[derive(Debug)]
+pub struct SignInRefused(pub &'static str);
+
+impl std::fmt::Display for SignInRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("sign-in refused")
+    }
+}
+
 /// Context on a failed write that the broker may still have applied.
 #[derive(Debug)]
 pub struct OutcomeUnknown {

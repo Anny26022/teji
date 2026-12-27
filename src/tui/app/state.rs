@@ -1,4 +1,5 @@
 use super::charts::now_epoch;
+use super::recent_writes::RecentWrites;
 use super::{App, InstrumentReload, marketwatch};
 use crate::tui::alerts;
 use crate::tui::candles::{CandleRequests, CandleStore};
@@ -114,6 +115,8 @@ impl App {
             newer_release: None,
             circuits: HashMap::new(),
             circuits_inflight: HashSet::new(),
+            circuits_stale: HashSet::new(),
+            circuits_expired_at: Instant::now(),
             circuits_at: None,
             circuit_failures: 0,
             candle_requests: CandleRequests::default(),
@@ -147,6 +150,7 @@ impl App {
             trading_chart: chart(1, ChartBinding::SelectionOf(PaneId::TradingWatch)),
             derivatives_chain: pane_state::ChainPane::default(),
             option_oi_lots: settings.option_oi_lots.unwrap_or(false),
+            privacy: settings.privacy.unwrap_or(false),
             derivatives_chart: chart(2, ChartBinding::UnderlyingOf(PaneId::DerivativesChain)),
             derivatives_leg: chart(3, ChartBinding::SelectionOf(PaneId::DerivativesChain)),
             funds_scroll: Cell::new(0),
@@ -157,7 +161,9 @@ impl App {
             alerts_gen: 0,
             alert_fetch_requests: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             alerts_applied: data::AlertListSequence::default(),
-            alert_status_pending: HashSet::new(),
+            alert_writes: RecentWrites::default(),
+            gtt_writes: RecentWrites::default(),
+            order_writes: RecentWrites::default(),
             greeks: crate::tui::greeks::State::default(),
             deep_depth: crate::tui::deep_depth::State::default(),
             watched_alerts: Vec::new(),

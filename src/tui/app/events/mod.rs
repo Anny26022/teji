@@ -86,14 +86,21 @@ impl App {
                 self.take_polled_prices(asked_at, &prices);
             }
             DataEvent::Refreshed { asked_at, book } => {
-                let shown = self
-                    .books_asked_at
-                    .entry(std::mem::discriminant(&*book))
-                    .or_insert(asked_at);
-                if asked_at >= *shown {
-                    *shown = asked_at;
-                    self.on_data(*book);
+                let kind = std::mem::discriminant(&*book);
+                let shown = self.books_asked_at.get(&kind);
+                if shown.is_some_and(|shown| asked_at < *shown) {
+                    return;
                 }
+                // An answer to an earlier request can still come after a failure.
+                if !book.is_failed_book() {
+                    self.books_asked_at.insert(kind, asked_at);
+                    match *book {
+                        DataEvent::Orders(_) => self.order_writes.refreshed(|_| true),
+                        DataEvent::Gtts(_) => self.gtt_writes.refreshed(|_| true),
+                        _ => {}
+                    }
+                }
+                self.on_data(*book);
             }
             DataEvent::Positions(Ok(positions)) => {
                 self.positions = Some(positions);
@@ -150,6 +157,7 @@ impl App {
                     return;
                 }
                 self.alerts_applied = sequence;
+                self.alert_writes.refreshed(|_| true);
 
                 let triggered = self.triggers_since_last_fetch(&alerts);
                 self.books
@@ -181,10 +189,14 @@ impl App {
                     let theirs = self.alert_list().iter();
                     let theirs = theirs.filter(|alert| !is_local(&alert.uuid));
                     alerts.extend(theirs.cloned());
+                    let mut writes = self.alert_writes.clone();
                     self.on_data(DataEvent::Alerts {
                         sequence,
                         result: Ok(alerts),
                     });
+                    // Those at Dhan are still from before the user's change.
+                    writes.refreshed(|uuid| is_local(uuid));
+                    self.alert_writes = writes;
                     self.handle_data_error(error);
                 }
             }
@@ -215,7 +227,7 @@ impl App {
                 if confirmed {
                     self.pending_action = false;
                 }
-                self.alert_status_pending.remove(&uuid);
+                self.alert_writes.shown(&uuid);
                 if result.is_ok() {
                     let mut alerts = self.alert_list().to_vec();
                     if let Some(alert) = alerts.iter_mut().find(|alert| alert.uuid == uuid) {
@@ -237,7 +249,12 @@ impl App {
             DataEvent::AlertCreated { request, result } => {
                 self.on_alert_result("created", Some(request), result);
             }
-            DataEvent::AlertModified { request, result } => {
+            DataEvent::AlertModified {
+                uuid,
+                request,
+                result,
+            } => {
+                self.alert_writes.answered(|row| *row == uuid);
                 self.on_alert_result("updated", request, result);
             }
 
@@ -324,7 +341,6 @@ impl App {
                 result: Err(err),
             } => {
                 if sequence > self.alerts_applied {
-                    self.alerts_applied = sequence;
                     self.handle_data_error(err);
                 }
             }
@@ -354,18 +370,32 @@ impl App {
                 self.pump_candles();
             }
             DataEvent::OrderPlaced(result) => self.on_order_result("placed", result),
-            DataEvent::OrderModified(result) => self.on_order_result(
-                "modified",
-                result.map(|order_id| OrderReply {
-                    order_id,
-                    slice_problems: None,
-                }),
-            ),
+            DataEvent::OrderModified(result) => {
+                self.order_writes.answered(|_| true);
+                self.outdate_book(&DataEvent::Orders(Ok(Vec::new())));
+                self.on_order_result(
+                    "modified",
+                    result.map(|order_id| OrderReply {
+                        order_id,
+                        slice_problems: None,
+                    }),
+                );
+            }
             DataEvent::PositionConverted(result) => self.on_position_conversion(result),
             DataEvent::OrdersCancelled(result) => self.on_orders_cancelled(&result),
             DataEvent::GttPlaced(result) => self.on_gtt_result("placed", result),
-            DataEvent::GttModified(result) => self.on_gtt_result("modified", result),
+            DataEvent::GttModified(result) => {
+                self.gtt_writes.answered(|_| true);
+                self.outdate_book(&DataEvent::Gtts(Ok(Vec::new())));
+                self.on_gtt_result("modified", result);
+            }
         }
+    }
+
+    /// Ignores answers to requests from before now, which can lack a change just made.
+    fn outdate_book(&mut self, book: &DataEvent) {
+        self.books_asked_at
+            .insert(std::mem::discriminant(book), std::time::Instant::now());
     }
 }
 

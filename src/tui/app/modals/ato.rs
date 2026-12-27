@@ -4,7 +4,7 @@ use super::super::{
 use crate::tui::alerts;
 use crate::tui::form::{ControlIntent, FormIssue, FormViewport};
 use crate::tui::instruments::Instrument;
-use crate::tui::ticket::{NumberEdit, edit_numeric, edit_quantity, step_signed_number, tick_price};
+use crate::tui::ticket::{NumberEdit, edit_numeric, edit_quantity, step_price, tick_price};
 use crossterm::event::{KeyCode, KeyEvent};
 use teji_client::BasketOrderParams;
 
@@ -433,13 +433,11 @@ impl App {
                     }
                     AtoItemFocus::Price => {
                         let ltp = self.live_ltp(state.instrument_token).unwrap_or(0.0);
-                        state.price =
-                            step_signed_number(&state.price, state.tick_size, direction, ltp);
+                        state.price = step_price(&state.price, state.tick_size, direction, ltp);
                     }
                     AtoItemFocus::Trigger => {
                         let ltp = self.live_ltp(state.instrument_token).unwrap_or(0.0);
-                        state.trigger =
-                            step_signed_number(&state.trigger, state.tick_size, direction, ltp);
+                        state.trigger = step_price(&state.trigger, state.tick_size, direction, ltp);
                     }
                     _ => {}
                 }
@@ -565,6 +563,33 @@ mod tests {
         assert_eq!(state.draft.items()[0].label(), "NSE:TCS");
         assert_eq!(state.focus, AlertFormFocus::Basket);
         assert_eq!(state.basket_selected, 0);
+    }
+
+    #[tokio::test]
+    async fn arrows_stop_the_price_and_trigger_of_a_basket_order_at_zero() {
+        let mut app = test_app();
+        app.instruments = Some(Arc::new(InstrumentStore::new(vec![master_inst(
+            "NSE", "NSE", "GOLDBEES", 3_693_569,
+        )])));
+        app.open_alert_edit(&ato_alert());
+        for _ in 0..4 {
+            app.on_key(char_key_code(KeyCode::Tab));
+        }
+        app.on_key(char_key('e'));
+        for focus in [AtoItemFocus::Price, AtoItemFocus::Trigger] {
+            let Some(Modal::AtoItem(item)) = app.modals.last_mut() else {
+                panic!("e opens the order");
+            };
+            item.focus = focus;
+            item.focused_number().unwrap().0.clear();
+            for _ in 0..2 {
+                app.on_key(char_key_code(KeyCode::Down));
+            }
+            let Some(Modal::AtoItem(item)) = app.modals.last_mut() else {
+                panic!("the order stays open");
+            };
+            assert_eq!(item.focused_number().unwrap().0, "0.00");
+        }
     }
 
     #[tokio::test]

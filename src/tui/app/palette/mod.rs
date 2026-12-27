@@ -250,6 +250,13 @@ impl App {
                 }
             }
             WatchlistDraft::RenameMissing { .. } => "wl rename NAME".to_string(),
+            WatchlistDraft::Group { name } => match self.selected_watch_row() {
+                None => "Select a row of the watchlist first".to_string(),
+                Some(row) if name.is_empty() => {
+                    format!("Take {} out of its group, or type a name", row.label())
+                }
+                Some(row) => format!("Put {} in {name}", row.label()),
+            },
             WatchlistDraft::Rename { name } => {
                 let active = self.watch_view().title();
                 if exists(name) {

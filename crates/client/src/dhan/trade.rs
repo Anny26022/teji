@@ -1121,6 +1121,9 @@ pub const READ_ONLY: &str =
 
 fn rejection(id: &str, why: Option<String>) -> Error {
     refused(match why {
+        Some(why) if super::may_need_approval(&why) => {
+            format!("Dhan rejected order {id}: {why}; {}", super::APPROVE_SHARES)
+        }
         Some(why) => format!("Dhan rejected order {id}: {why}"),
         None => format!("Dhan rejected order {id}"),
     })

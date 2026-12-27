@@ -3103,6 +3103,20 @@ fn watchlist_writes_are_dry_runs_until_confirmed() {
             "",
             "NFO:NIFTY24JANFUT removed from Core",
         ),
+        (
+            &["group", "Core", "NFO:NIFTY24JANFUT", "Old ones"],
+            "PUT",
+            "/api/marketwatch/W1/items/ITEM:b",
+            "group=Old+ones",
+            "NFO:NIFTY24JANFUT is in Old ones",
+        ),
+        (
+            &["group", "Core", "NFO:NIFTY24JANFUT"],
+            "PUT",
+            "/api/marketwatch/W1/items/ITEM:b",
+            "group=",
+            "NFO:NIFTY24JANFUT is in no group",
+        ),
     ] {
         let setup = Setup::new();
         mount_watchlists(&setup);

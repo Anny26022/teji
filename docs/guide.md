@@ -58,13 +58,14 @@ Run `teji`. The top line shows whether live prices are connected, whether the ma
 | `z` | Fill the window with this pane, or go back |
 | `Ctrl-K`, `:` | Action menu, or type a command |
 | `n`, `F`, `T` | Notes, funds, themes |
+| `H` | Hide or show your account figures, for when you share the screen |
 | `r` | Refresh |
 | `Ctrl-L` | Everything teji has told you |
 | `Esc`, `q` | Close the top window, or quit |
 
 | Where | Keys |
 |---|---|
-| Watchlist | `/` add · `d` remove · `J` `K` reorder · `[` `]` change list · `w` manage lists · `b` buy · `s` sell · `g` forever order · `a` alert · `D` company |
+| Watchlist | `/` add · `d` remove · `J` `K` reorder · `[` `]` change list · `w` manage lists · `:wl group NAME` put the row in a group · `b` buy · `s` sell · `g` forever order · `a` alert · `D` company |
 | Chart | `i` interval · `I` indicator · `h` `l` candles · `v` volume · `/` any instrument |
 | Depth | `d` 20 levels · `Enter` or `z` zoom |
 | Option chain | `[` `]` expiry · `h` `l` calls or puts · `u` next index · `/` a share · `i` IV and Greeks, or open interest · `o` lots or quantity · `c` chart of the option |
@@ -252,6 +253,7 @@ The app writes `tui.json` as you change things, and you can edit it while teji i
 | `default_product` | `CNC`, `MIS`, `NRML`, `MTF` |
 | `remember_fno_quantity` | `true` keeps your last futures and options quantity in the form |
 | `option_oi_lots` | `true` shows open interest in lots |
+| `privacy` | `true` hides your account figures, as `H` does |
 | `positions_grouping` | `underlying`, `underlying_expiry` |
 | `movers_universe` | `nifty50`, `nifty100`, `nifty500`, `fno`, `all` |
 | `on_fill` | A command to run when an order fills |

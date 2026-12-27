@@ -158,11 +158,7 @@ impl App {
                 format!("alert {verb} request failed: {err}"),
             ),
         }
-        data::spawn_refresh_alerts(
-            self.client.clone(),
-            self.events_tx.clone(),
-            self.alert_fetch_requests.clone(),
-        );
+        self.refresh_alerts();
     }
 
     pub(in crate::tui::app) fn on_alerts_deleted(&mut self, result: Result<usize, String>) {
@@ -180,6 +176,10 @@ impl App {
                 format!("alert deletion request failed: {err}"),
             ),
         }
+        self.refresh_alerts();
+    }
+
+    pub(in crate::tui::app) fn refresh_alerts(&self) {
         data::spawn_refresh_alerts(
             self.client.clone(),
             self.events_tx.clone(),
@@ -418,6 +418,7 @@ mod tests {
         app.pending_action = true;
 
         app.on_data(DataEvent::AlertModified {
+            uuid: "U".into(),
             request: None,
             result: Ok("INFY above 110".into()),
         });

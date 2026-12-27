@@ -192,6 +192,7 @@ impl PaletteState {
                 }
                 ExecItem::Watchlist(WatchlistCmd::Rename(_)) => "renames the list",
                 ExecItem::Watchlist(WatchlistCmd::Delete) => "confirms delete",
+                ExecItem::Watchlist(WatchlistCmd::Group(_)) => "moves the row",
                 ExecItem::Action(_) => "runs",
             },
         })
@@ -295,6 +296,7 @@ pub(in crate::tui::app) fn row_identity(row: &PaletteRow) -> Option<RowIdentity>
             WatchlistCmd::SwitchId { id, .. } => format!("switch-id {id}"),
             WatchlistCmd::Rename(name) => format!("rename {name}"),
             WatchlistCmd::Delete => "delete".to_string(),
+            WatchlistCmd::Group(name) => format!("group {name}"),
         }),
         ExecItem::Instrument(inst) => RowIdentity::Instrument {
             label: inst.label(),

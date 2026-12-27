@@ -241,6 +241,7 @@ pub enum DataEvent {
         result: Result<String, String>,
     },
     AlertModified {
+        uuid: String,
         request: Option<AlertRequestId>,
         result: Result<String, String>,
     },
@@ -263,6 +264,18 @@ pub enum DataEvent {
 }
 
 impl DataEvent {
+    /// Whether this is a book that could not be read.
+    pub fn is_failed_book(&self) -> bool {
+        matches!(
+            self,
+            Self::Orders(Err(_))
+                | Self::Positions(Err(_))
+                | Self::Holdings(Err(_))
+                | Self::Margins(Err(_))
+                | Self::Gtts(Err(_))
+        )
+    }
+
     /// Whether this says what became of a change the user made to the account.
     pub fn is_write_result(&self) -> bool {
         matches!(
@@ -410,6 +423,11 @@ async fn refresh_gtts(client: TejiClient, tx: mpsc::Sender<AppEvent>) -> bool {
     send_book(&tx, fetch_gtts(&client), |_| Vec::new(), DataEvent::Gtts).await
 }
 
+async fn refresh_margins(client: TejiClient, tx: mpsc::Sender<AppEvent>) -> bool {
+    let funds = async { fetch_funds(&client).await.map(Box::new) };
+    send_book(&tx, funds, |_| Vec::new(), DataEvent::Margins).await
+}
+
 async fn refresh_positions(client: TejiClient, tx: mpsc::Sender<AppEvent>) -> bool {
     let prices = |book: &PositionsData| {
         let price = |row: &Position| (row.instrument_token, row.last_price);
@@ -459,8 +477,7 @@ pub fn spawn_refresh_orders(client: TejiClient, tx: mpsc::Sender<AppEvent>) -> J
 
 pub fn spawn_refresh_margins(client: TejiClient, tx: mpsc::Sender<AppEvent>) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let result = fetch_funds(&client).await.map(Box::new);
-        send(&tx, DataEvent::Margins(result)).await;
+        refresh_margins(client, tx).await;
     })
 }
 
@@ -577,6 +594,7 @@ pub fn spawn_modify_alert(
         send(
             &tx,
             DataEvent::AlertModified {
+                uuid,
                 request: Some(request),
                 result,
             },
@@ -777,10 +795,7 @@ pub fn spawn_pollers(
             client.clone(),
             tx.clone(),
             intervals.margins,
-            |client, tx| async move {
-                let result = fetch_funds(&client).await.map(Box::new);
-                send(&tx, DataEvent::Margins(result)).await
-            },
+            refresh_margins,
         ),
         poll(client.clone(), tx.clone(), intervals.gtt, refresh_gtts),
     ];

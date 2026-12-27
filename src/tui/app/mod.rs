@@ -19,6 +19,8 @@ mod navigation;
 mod notifications;
 mod palette;
 mod panes;
+mod privacy;
+mod recent_writes;
 mod reconcile;
 mod state;
 mod subscriptions;
@@ -309,6 +311,9 @@ pub struct App {
     pub newer_release: Option<crate::app::release::Version>,
     pub circuits: HashMap<u32, Option<(f64, f64)>>,
     circuits_inflight: HashSet<u32>,
+    /// Limits on screen to read again, as they can change during the day.
+    circuits_stale: HashSet<u32>,
+    circuits_expired_at: Instant,
     /// When circuit limits were last asked for, or last failed.
     circuits_at: Option<Instant>,
     /// Failed requests for circuit limits in a row.
@@ -371,6 +376,8 @@ pub struct App {
 
     pub derivatives_chain: pane_state::ChainPane,
     pub(in crate::tui) option_oi_lots: bool,
+    /// Whether the panes mask what you own and trade.
+    pub(in crate::tui) privacy: bool,
     pub(in crate::tui) greeks: crate::tui::greeks::State,
     pub(in crate::tui) deep_depth: crate::tui::deep_depth::State,
 
@@ -387,7 +394,9 @@ pub struct App {
     alerts_gen: u64,
     pub(in crate::tui) alert_fetch_requests: std::sync::Arc<std::sync::atomic::AtomicU64>,
     alerts_applied: data::AlertListSequence,
-    alert_status_pending: HashSet<String>,
+    alert_writes: recent_writes::RecentWrites<String>,
+    gtt_writes: recent_writes::RecentWrites<i64>,
+    order_writes: recent_writes::RecentWrites<String>,
     /// The alerts on this computer that are on, ready to compare with prices.
     watched_alerts: Vec<alerts::WatchedAlert>,
     toasts: VecDeque<Toast>,

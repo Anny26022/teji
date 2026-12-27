@@ -179,7 +179,9 @@ impl App {
     }
 
     pub(in crate::tui::app) fn open_modify_ticket(&mut self, order: &Order) {
-        if self.trading_disabled() {
+        if self.trading_disabled()
+            || self.still_changing("order", self.order_writes.contains(&order.order_id))
+        {
             return;
         }
         let Some((tick_size, lot_size, freeze_qty, max_order_qty)) =

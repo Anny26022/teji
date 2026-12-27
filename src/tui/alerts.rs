@@ -1,6 +1,6 @@
 pub use crate::alert_attributes::Attribute;
 use crate::tui::app::AtoItemFocus;
-use crate::tui::data::FetchedBasketItem;
+use crate::tui::data::{Alert, FetchedBasketItem};
 use crate::tui::form::FormIssue;
 use serde_json::Value;
 use teji_client::{
@@ -95,6 +95,28 @@ pub fn validate_level(
         )),
         _ => Ok(()),
     }
+}
+
+/// Whether two readings of an alert say the same of all that an edit sends.
+pub fn same_alert(before: &Alert, now: &Alert) -> bool {
+    let condition = |alert: &Alert| {
+        (
+            alert.name.clone(),
+            alert.alert_type,
+            alert.status,
+            alert.lhs_exchange.clone(),
+            alert.lhs_tradingsymbol.clone(),
+            alert.lhs_attribute.clone(),
+            alert.operator.clone(),
+            alert.rhs_type.clone(),
+            alert.rhs_constant,
+        )
+    };
+    let orders = |alert: &Alert| {
+        let basket = alert.basket.as_ref()?;
+        Some(AtoBasketDraft::from_fetched(&basket.items))
+    };
+    condition(before) == condition(now) && orders(before) == orders(now)
 }
 
 pub fn lhs_matches(

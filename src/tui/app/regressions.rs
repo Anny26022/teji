@@ -199,12 +199,12 @@ async fn an_inflight_alert_status_change_blocks_a_second_toggle() {
     app.set_alerts(vec![alert]);
     app.show_pane(PaneId::OrdersAlerts);
     app.on_key(char_key('r'));
-    assert!(app.alert_status_pending.contains(&uuid));
+    assert!(app.alert_writes.contains(&uuid));
     app.on_key(char_key('r'));
     assert!(
         app.toasts()
             .iter()
-            .any(|toast| toast.text.contains("already being updated"))
+            .any(|toast| toast.text.contains("is still loading"))
     );
     app.on_data(DataEvent::AlertStatusSet {
         uuid,
@@ -213,7 +213,7 @@ async fn an_inflight_alert_status_change_blocks_a_second_toggle() {
         result: Ok("INFY".into()),
     });
     assert_eq!(app.alert_list()[0].status, AlertStatus::Disabled);
-    assert!(app.alert_status_pending.is_empty());
+    assert!(!app.alert_writes.contains(&app.alert_list()[0].uuid));
 }
 
 #[tokio::test]

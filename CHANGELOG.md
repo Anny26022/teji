@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- **Privacy key:** `H` hides your funds, quantities, average prices, values and P&L while you share the screen, and `H` again shows them. Forms and order reviews still show their figures, because you check those before you send. The choice is kept for the next start.
+- **Watchlist groups:** put rows under headings of your own with `:wl group NAME` in the app, or `teji watchlist group LIST EXCHANGE:SYMBOL NAME`. Without a name, the row leaves its group.
+- **Two changes in a row:** after you change an order, a forever order or an alert, you can change it again once its new version has loaded. A second change made before that could undo the first.
+- **Editing an alert:** if the alert went off or changed while its form was open, teji asks you to open it again. Saving used to switch it back on.
+- **Refreshes:** a failed refresh no longer hides an answer that did arrive, and an older reply no longer replaces newer funds.
+- **Circuit limits:** Depth reads them again every 5 minutes, after a reconnect and when you press `r` there or on the watchlist. It used to keep the first ones until you restarted.
+- **Alerts that place orders:** the Down arrow stops the price and the trigger at zero.
+- **JSON files:** a file saved by Windows PowerShell is read. It used to be called invalid.
+- **Scripts:** `teji market cache path` and `info` fail with an error, in JSON with `--json`, when there is no folder for the cache. They used to print plain text and report success.
+- **Refused sales:** when Dhan refuses to sell shares and its reason can mean they are not approved for sale, teji names `teji edis approve`.
+- **Dry runs:** `teji request` shows a repeated form field without `--json` too. The plain preview left out every field.
+- **Signing in:** when Dhan refuses a sign-in, the hint says what to check. It used to name the command that had just failed.
+- **Installer:** on macOS and Linux it no longer writes through a link left in the install folder.
+
 ## 0.1.2
 
 - **New releases:** the app shows when a newer teji is out, and `teji doctor` says how to update. It asks GitHub once a day and sends nothing about you or your account. Set `"update_check": false` in `tui.json` to stop it.

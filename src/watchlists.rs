@@ -293,6 +293,14 @@ fn watch_path(watch: &WatchId) -> Result<String, String> {
     Ok(format!("{PATH}/{}", segment(&watch.0)?))
 }
 
+fn item_path(watch: &WatchId, item: &ItemId) -> Result<String, String> {
+    Ok(format!(
+        "{}/items/{}",
+        watch_path(watch)?,
+        segment(&item.0)?
+    ))
+}
+
 fn server_id_text<'de, D>(deserializer: D) -> Result<String, D::Error>
 where
     D: Deserializer<'de>,
@@ -328,6 +336,13 @@ pub enum Mutation {
         watch: WatchId,
         form: Vec<(String, String)>,
     },
+    /// Puts a row in a group. An empty name takes it out of its group.
+    Group {
+        watch: WatchId,
+        item: ItemId,
+        name: String,
+        label: String,
+    },
     Create {
         name: String,
         weight: usize,
@@ -362,11 +377,10 @@ impl Mutation {
                 ("weight", weight.to_string()),
                 ("group", group.to_string()),
             ]),
-            Self::Remove { watch, item, .. } => Request::delete(format!(
-                "{}/items/{}",
-                watch_path(watch)?,
-                segment(&item.0)?
-            )),
+            Self::Remove { watch, item, .. } => Request::delete(item_path(watch, item)?),
+            Self::Group {
+                watch, item, name, ..
+            } => Request::put(item_path(watch, item)?).form([("group", name.clone())]),
             Self::Reorder { watch, form } => {
                 Request::put(format!("{}/items", watch_path(watch)?)).form(form.clone())
             }
@@ -386,6 +400,7 @@ impl Mutation {
             Self::Add { watch, .. }
             | Self::Remove { watch, .. }
             | Self::Reorder { watch, .. }
+            | Self::Group { watch, .. }
             | Self::Rename { watch, .. }
             | Self::Delete { watch, .. } => Some(watch),
             Self::Create { .. } => None,
@@ -395,7 +410,11 @@ impl Mutation {
     pub fn refetches_detail(&self) -> bool {
         matches!(
             self,
-            Self::Add { .. } | Self::Remove { .. } | Self::Reorder { .. } | Self::Rename { .. }
+            Self::Add { .. }
+                | Self::Remove { .. }
+                | Self::Reorder { .. }
+                | Self::Group { .. }
+                | Self::Rename { .. }
         )
     }
 
@@ -411,6 +430,7 @@ impl Mutation {
             Self::Add { .. } => "adding",
             Self::Remove { .. } => "removing",
             Self::Reorder { .. } => "reordering",
+            Self::Group { .. } => "grouping",
             Self::Create { .. } => "creating watchlist",
             Self::Rename { .. } => "renaming watchlist",
             Self::Delete { .. } => "deleting watchlist",
@@ -422,6 +442,8 @@ impl Mutation {
             Self::Add { label, .. } => format!("added {label}"),
             Self::Remove { label, .. } => format!("removed {label}"),
             Self::Reorder { .. } => "watchlist reordered".to_string(),
+            Self::Group { name, label, .. } if name.is_empty() => format!("{label} is in no group"),
+            Self::Group { name, label, .. } => format!("{label} is in {name}"),
             Self::Create { name, .. } => format!("watchlist created: {name}"),
             Self::Rename { name, .. } => format!("watchlist renamed: {name}"),
             Self::Delete { name, .. } => format!("watchlist deleted: {name}"),

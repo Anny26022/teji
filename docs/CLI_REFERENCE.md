@@ -3352,7 +3352,8 @@ Commands:
   create  Create a watchlist
   rename  Rename a watchlist
   delete  Delete a watchlist and everything on it
-  add     Add an instrument to a watchlist's first group
+  add     Add an instrument to a watchlist
+  group   Put an instrument of a watchlist in a group. The group is made if it is new
   remove  Remove an instrument from a watchlist
   help    Print this message or the help of the given subcommand(s)
 
@@ -3467,13 +3468,36 @@ Global options:
 #### `teji watchlist add`
 
 ```text
-Add an instrument to a watchlist's first group
+Add an instrument to a watchlist
 
 Usage: teji watchlist add [OPTIONS] <WATCHLIST> <INSTRUMENT>
 
 Arguments:
   <WATCHLIST>   Watchlist name or ID
   <INSTRUMENT>  Instrument as EXCHANGE:SYMBOL, for example NSE:INFY
+
+Options:
+      --dry-run  Show the request without sending it
+      --confirm  Required to execute a live write/delete
+  -h, --help     Print help
+
+Global options:
+      --json           Emit machine-readable JSON. Diagnostics/errors stay JSON-safe and credentials are redacted
+      --config <PATH>  Config path. Defaults to $TEJI_CONFIG or the teji config file (see `teji config path`)
+      --practice       Practise on Dhan's sandbox: no order is real, and your real login is not used
+```
+
+#### `teji watchlist group`
+
+```text
+Put an instrument of a watchlist in a group. The group is made if it is new
+
+Usage: teji watchlist group [OPTIONS] <WATCHLIST> <INSTRUMENT> [NAME]
+
+Arguments:
+  <WATCHLIST>   Watchlist name or ID
+  <INSTRUMENT>  Instrument as EXCHANGE:SYMBOL, for example NSE:INFY
+  [NAME]        Name of the group. Without one, the instrument leaves its group
 
 Options:
       --dry-run  Show the request without sending it

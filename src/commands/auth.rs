@@ -1,3 +1,4 @@
+use crate::app::errors::SignInRefused;
 use crate::app::logout::end_session;
 use crate::app::output::Output;
 use crate::app::render;
@@ -8,6 +9,7 @@ use serde_json::json;
 use std::io::{self, IsTerminal, Write};
 use std::time::Duration;
 use teji_client::dhan::{DHAN_AUTH_URL, DHAN_BASE_URL, NewToken, SignIn};
+use teji_client::error::ErrorKind;
 
 pub async fn handle(rt: &Runtime, command: AuthCommands) -> Result<Output> {
     match command {
@@ -78,14 +80,41 @@ fn logout(rt: &Runtime) -> Result<Output> {
 /// Signs in to Dhan. Without a way, that is the saved API key, or else a token.
 pub async fn dhan_login(rt: &Runtime, with: Option<LoginWay>) -> Result<()> {
     if rt.practice {
-        return practice_login(rt).await;
+        return practice_login(rt)
+            .await
+            .map_err(|error| refused(error, NEW_TOKEN));
     }
     let saved = rt.login_key()?;
-    match with {
-        Some(LoginWay::Pin) => pin_login(rt).await,
-        Some(LoginWay::ApiKey) => key_login(rt, saved).await,
-        None if saved.is_some() => key_login(rt, saved).await,
-        _ => token_login(rt).await,
+    let (done, help) = match with {
+        Some(LoginWay::Pin) => (
+            pin_login(rt).await,
+            "check the PIN and the code, and that TOTP is on in Dhan Web",
+        ),
+        way if way == Some(LoginWay::ApiKey) || (way.is_none() && saved.is_some()) => (
+            key_login(rt, saved).await,
+            "if the API key is over a year old, make a new one and run `teji auth logout`, then `teji auth login --with api-key`",
+        ),
+        _ => (token_login(rt).await, NEW_TOKEN),
+    };
+    done.map_err(|error| refused(error, help))
+}
+
+const NEW_TOKEN: &str = "make a new token and paste all of it";
+
+/// Adds `help` when Dhan answered no, rather than being out of reach or too busy.
+fn refused(error: anyhow::Error, help: &'static str) -> anyhow::Error {
+    let said_no = match error.downcast_ref() {
+        Some(teji_client::Error::Api(api)) => api.status < 500 && api.kind != ErrorKind::Network,
+        Some(teji_client::Error::Http { status, .. }) => {
+            (400..500).contains(status) && *status != 429
+        }
+        Some(teji_client::Error::Refused(_)) => true,
+        _ => false,
+    };
+    if said_no {
+        error.context(SignInRefused(help))
+    } else {
+        error
     }
 }
 
@@ -168,10 +197,7 @@ async fn key_login(rt: &Runtime, saved: Option<(String, (String, String))>) -> R
         )
     };
     let client = auth_client(rt, &user_id)?;
-    let page = client
-        .dhan_sign_in_page(&key, &secret)
-        .await
-        .context("if the API key is over a year old, make a new one and run `teji auth logout`, then `teji auth login --with api-key`")?;
+    let page = client.dhan_sign_in_page(&key, &secret).await?;
     // Another program may have the port. The user can still paste the address.
     let listener = std::net::TcpListener::bind(RETURN_TO.replace("localhost", "127.0.0.1")).ok();
     if let Some(listener) = &listener {

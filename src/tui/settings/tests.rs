@@ -30,6 +30,13 @@ fn empty_and_garbage_yield_defaults() {
 }
 
 #[test]
+fn a_bad_setting_does_not_show_hidden_figures() {
+    let settings = from_json(r#"{"privacy":true,"default_product":7}"#);
+    assert_eq!(settings.privacy, Some(true));
+    assert_eq!(from_json("{}").privacy, None);
+}
+
+#[test]
 fn an_invalid_split_entry_drops_only_itself() {
     use crate::tui::split::Split;
     let settings = from_json(

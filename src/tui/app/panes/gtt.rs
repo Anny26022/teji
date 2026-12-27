@@ -221,6 +221,9 @@ impl App {
     }
 
     pub(in crate::tui::app) fn open_gtt_modify(&mut self, gtt: &Gtt) {
+        if self.still_changing("GTT", self.gtt_writes.contains(&gtt.id)) {
+            return;
+        }
         let Some(order) = gtt.orders.first() else {
             self.toast(ToastLevel::Error, "GTT has no order leg");
             return;

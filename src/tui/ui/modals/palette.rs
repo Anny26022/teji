@@ -290,6 +290,13 @@ fn row_content(item: &ExecItem) -> Vec<Span<'static>> {
                     (format!("rename → {name}"), " , rename the open list")
                 }
                 WatchlistCmd::Delete => ("delete list".to_string(), " , delete the open list"),
+                WatchlistCmd::Group(name) if name.is_empty() => (
+                    "no group".to_string(),
+                    " , take the selected row out of its group",
+                ),
+                WatchlistCmd::Group(name) => {
+                    (format!("group {name}"), " , put the selected row in it")
+                }
             };
             vec![
                 Span::styled(label, format::bold()),

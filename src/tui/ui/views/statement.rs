@@ -356,7 +356,7 @@ fn draw_tabs(frame: &mut Frame, area: Rect, state: &State, hits: &PaneHits<'_>) 
 }
 
 /// What the rows add up to, for the bottom border.
-fn summary(section: Section, rows: &[Value]) -> String {
+fn summary(section: Section, rows: &[Value], privacy: bool) -> String {
     let total = |key: &str, side: Option<&str>| -> f64 {
         rows.iter()
             .filter(|row| side.is_none_or(|side| row["transaction_type"] == side))
@@ -365,6 +365,7 @@ fn summary(section: Section, rows: &[Value]) -> String {
     };
     let count = rows.len();
     match section {
+        _ if privacy => format!(" {count} in all "),
         Section::Trades => format!(
             " {count} in all · bought {} · sold {} · charges {} ",
             format::inr(total("value", Some("BUY"))),
@@ -439,14 +440,17 @@ fn draw_rows(
             return;
         }
     };
-    let (cols, labels, grow): (&[FitCol], &[(&str, bool)], _) = match section {
-        Section::Trades => (&TRADE_COLS, &TRADE_LABELS, 2),
-        Section::Ledger => (&LEDGER_COLS, &LEDGER_LABELS, 1),
-        Section::Supers => (&SUPER_COLS, &SUPER_LABELS, 2),
-        Section::News => (&NEWS_COLS, &NEWS_LABELS, 2),
-        Section::UsHoldings => (&US_SHARE_COLS, &US_SHARE_LABELS, 0),
-        Section::UsOrders => (&US_ORDER_COLS, &US_ORDER_LABELS, 2),
+    // The last list has the columns that privacy mode masks.
+    let (cols, labels, grow, account): (&[FitCol], &[(&str, bool)], _, &[usize]) = match section {
+        Section::Trades => (&TRADE_COLS, &TRADE_LABELS, 2, &[4, 6, 7]),
+        Section::Ledger => (&LEDGER_COLS, &LEDGER_LABELS, 1, &[3, 4, 5]),
+        Section::Supers => (&SUPER_COLS, &SUPER_LABELS, 2, &[3]),
+        Section::News => (&NEWS_COLS, &NEWS_LABELS, 2, &[]),
+        Section::UsHoldings => (&US_SHARE_COLS, &US_SHARE_LABELS, 0, &[1, 2, 4, 5]),
+        Section::UsOrders => (&US_ORDER_COLS, &US_ORDER_LABELS, 2, &[4]),
     };
+    let cols = &mut cols.to_vec();
+    columns::mask_account(cols, app.privacy, account);
     let widest = columns::widest(rows.iter().map(|row| match section {
         Section::Trades | Section::Supers => {
             symbol_cells(text(row, "exchange"), text(row, "tradingsymbol"))
@@ -476,7 +480,7 @@ fn draw_rows(
         .column_spacing(layout.spacing)
         .block(
             ui::focus_panel(section.title(), focused).title_bottom(Line::styled(
-                summary(section, rows),
+                summary(section, rows, app.privacy),
                 format::dim().not_bold(),
             )),
         );

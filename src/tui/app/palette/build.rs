@@ -486,7 +486,7 @@ impl App {
             .map(|summary| summary.name.clone())
             .collect();
         let subcommands = |prefix: &str, build: &mut PaletteBuild| {
-            for form in ["wl rename ", "wl delete"] {
+            for form in ["wl rename ", "wl delete", "wl group "] {
                 let word = form.trim().rsplit(' ').next().unwrap_or("");
                 if !word.starts_with(&prefix.to_ascii_lowercase()) {
                     continue;
@@ -497,12 +497,16 @@ impl App {
                 }
                 let syntax = match word {
                     "rename" => "wl rename NAME: rename the open list",
+                    "group" => "wl group NAME: put the selected row in a group",
                     _ => "wl delete: delete the open list",
                 };
                 build
                     .rows
                     .push(complete_row(form.to_string(), syntax.to_string(), edit));
             }
+        };
+        let run = |cmd, build: &mut PaletteBuild| {
+            build.rows.push(exec_row(ExecItem::Watchlist(cmd), None));
         };
         match wl {
             WatchlistDraft::List => {
@@ -538,10 +542,7 @@ impl App {
             }
 
             WatchlistDraft::Name { range, name } => {
-                build.rows.push(exec_row(
-                    ExecItem::Watchlist(WatchlistCmd::Switch(name.clone())),
-                    None,
-                ));
+                run(WatchlistCmd::Switch(name.clone()), build);
                 for existing in names.iter().filter(|existing| {
                     *existing != name && existing.to_lowercase().starts_with(&name.to_lowercase())
                 }) {
@@ -570,17 +571,10 @@ impl App {
                     ));
                 }
             }
-            WatchlistDraft::Rename { name } => build.rows.push(exec_row(
-                ExecItem::Watchlist(WatchlistCmd::Rename(name.clone())),
-                None,
-            )),
-            WatchlistDraft::Delete => {
-                build
-                    .rows
-                    .push(exec_row(ExecItem::Watchlist(WatchlistCmd::Delete), None));
-            }
-
+            WatchlistDraft::Rename { name } => run(WatchlistCmd::Rename(name.clone()), build),
+            WatchlistDraft::Delete => run(WatchlistCmd::Delete, build),
             WatchlistDraft::DeleteExtra => {}
+            WatchlistDraft::Group { name } => run(WatchlistCmd::Group(name.clone()), build),
         }
     }
 
@@ -884,7 +878,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(completions, vec!["wl rename ", "wl delete"]);
+        assert_eq!(completions, vec!["wl rename ", "wl delete", "wl group "]);
     }
 
     #[test]

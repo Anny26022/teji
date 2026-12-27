@@ -9,6 +9,8 @@ use serde_json::json;
 use std::fs;
 use std::io::{BufWriter, Write};
 
+const NO_CACHE_FOLDER: &str = "no folder for the cache; set XDG_CACHE_HOME to one";
+
 pub(super) enum QuoteKind {
     Full,
     Ohlc,
@@ -87,25 +89,11 @@ pub async fn quote(rt: &Runtime, kind: QuoteKind, args: QuoteArgs) -> Result<Out
 async fn cache(rt: &Runtime, command: MarketCacheCommands) -> Result<Output> {
     match command {
         MarketCacheCommands::Path => {
-            let Some(path) = instruments::cache_path() else {
-                return Ok(Output::text(
-                    "cache directory unavailable".to_string(),
-                    |_, doc| {
-                        doc.empty("cache directory unavailable");
-                    },
-                ));
-            };
+            let path = instruments::cache_path().context(NO_CACHE_FOLDER)?;
             Ok(Output::view(json!({ "path": path }), render::path))
         }
         MarketCacheCommands::Info => {
-            let Some(info) = instruments::cache_info().await else {
-                return Ok(Output::text(
-                    "cache directory unavailable".to_string(),
-                    |_, doc| {
-                        doc.empty("cache directory unavailable");
-                    },
-                ));
-            };
+            let info = instruments::cache_info().await.context(NO_CACHE_FOLDER)?;
             Ok(Output::view(json!(info), |value, doc| {
                 let mut value = value.clone();
                 for key in ["modified_unix_seconds", "fresh_until_unix_seconds"] {
